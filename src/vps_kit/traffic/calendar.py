@@ -1,9 +1,9 @@
-"""同一月日历供计划、unit 和执行器使用；不读取或修改系统时间。"""
+"""月历与固定周期供计划、unit 和执行器共用；不读取或修改系统时间。"""
 import calendar as month_calendar
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from .config import FIXED_SECONDS, schedule_validate
+from .config import schedule_validate
 from .contracts import ContractError, require, utc
 
 UTC = timezone.utc
@@ -63,9 +63,11 @@ def walk(schedule, start, count=24, direction=1, inclusive=False):
     if schedule.get('kind') == 'fixed-interval':
         anchor = utc(schedule['anchor_utc'], 'CALENDAR_ANCHOR')
         delta = start - anchor
-        step = timedelta(seconds=FIXED_SECONDS)
-        index = delta // step
-        exact = delta == index * step
+        seconds = schedule['interval_seconds']
+        # 先用整数求网格索引，避免合法整数域的大间隔先溢出 timedelta。
+        elapsed = (delta.days * 86400 + delta.seconds) * 1000000 + delta.microseconds
+        index, remainder = divmod(elapsed, seconds * 1000000)
+        exact = remainder == 0
         if direction == 1 and not (inclusive and exact):
             index += 1
         elif direction == -1 and exact and not inclusive:
@@ -77,7 +79,7 @@ def walk(schedule, start, count=24, direction=1, inclusive=False):
             for n in range(index, index + direction * count, direction):
                 if n < 0:
                     break
-                result.append(anchor + n * step)
+                result.append(anchor + timedelta(seconds=n * seconds))
         except (OverflowError, ValueError):
             raise ContractError('CALENDAR_RANGE') from None
         return result

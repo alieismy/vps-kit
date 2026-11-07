@@ -11,7 +11,7 @@ from .deployment import Deployment, plan_hash, validate_plan
 from .deploy_files import ENTRY, CURRENT, TOKEN
 from .execution import observe
 from .maintenance import safe_system
-from .package import CONTRACTS, sha, verify
+from .package import A6_CONTRACTS, CONTRACTS, sha, verify
 from .sources import VMRACK, paths
 from .units import render
 from .vmrack_legacy import (CRON_RETIRED, imported_history, inspect_evidence, old_schedule, qualify)
@@ -56,7 +56,7 @@ class VMRackDeployment(Deployment):
         maintenance_window([cfg.data['schedule'], old_schedule(evidence['profile'])], self.now())
         history = imported_history(cfg, source, evidence, utc(evidence['expected_cutover_utc'],'VMRACK_CUTOVER'), self.now())
         manifest = verify(raw, package_sha)[0]
-        require(manifest['contracts'] == CONTRACTS, 'DEPLOY_EXTENSION_CAPABILITY')
+        require(manifest['contracts'] in (A6_CONTRACTS, CONTRACTS), 'DEPLOY_EXTENSION_CAPABILITY')
         token = self.backend.token(paths(VMRACK)['token'])
         snapshot = observe(cfg, self.backend.reader(cfg, token))
         # observe 已核对完整对象与各自策略；不修改配额、不创建 Client。

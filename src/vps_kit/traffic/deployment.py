@@ -11,7 +11,8 @@ from .deploy_files import CURRENT, ENTRY, LIB, TOKEN, DeploymentLog
 from .execution import observe
 from .legacy import CONFIG as OLD_CONFIG, RUNNER as OLD_RUNNER, TOKEN as OLD_TOKEN, TIMER, SERVICE, RETIRED, R2_HASH, history, units
 from .maintenance import Maintenance, admissible, quiet, safe_system
-from .package import LAUNCHER, inspect_manifest, sha, verify, CONTRACTS
+from .package import (LAUNCHER, inspect_manifest, sha, verify, A6_CONTRACTS, CONTRACTS,
+                      config_supported, history_supported, format_upgrade)
 from .sources import paths, kind_of, plan_kind, VMRACK
 from .units import render
 
@@ -28,13 +29,14 @@ def validate_plan(plan):
     require(plan['kind'] in ('install', 'migrate', 'upgrade', 'credential', 'vmrack-migrate') and plan['activation'] in ('paused','enabled'), 'DEPLOY_PLAN_KIND')
     cfg = parse_config(canonical(plan['config']))
     inspect_manifest(plan['release'])
+    require(config_supported(cfg, plan['release']['contracts']), 'DEPLOY_RELEASE_CONTRACT')
     if plan['old_release'] is not None:
         inspect_manifest(plan['old_release'])
     paths = {TOKEN} if plan['kind'] == 'credential' else {ENTRY, CURRENT, TOKEN, *['/etc/systemd/system/'+n for n in render(cfg)]}
     if plan['kind'] == 'migrate':
         paths |= {OLD_RUNNER, '/etc/systemd/system/'+TIMER, '/etc/systemd/system/'+SERVICE}
     if extended:
-        require(plan['release']['contracts'] == CONTRACTS, 'DEPLOY_EXTENSION_CAPABILITY')
+        require(plan['release']['contracts'] in (A6_CONTRACTS, CONTRACTS), 'DEPLOY_EXTENSION_CAPABILITY')
         if plan['kind'] == 'vmrack-migrate':
             from .sources import paths as source_paths
             from .vmrack_legacy import inspect_evidence
@@ -114,8 +116,10 @@ class Deployment:
         self.window(cfg, due)
         manifest = verify(package_raw, package_sha)[0] if kind != 'credential' else old_release
         if kind != 'credential':
-            require(manifest['contracts'] == CONTRACTS or (cfg.data['schema_version'].endswith('/v1') and
-                    not any(e['kind'] in ('format','vmrack_import') for e in control.view.events)), 'DEPLOY_RELEASE_CONTRACT')
+            require(config_supported(cfg, manifest['contracts']) and history_supported(control, manifest['contracts']),
+                    'DEPLOY_RELEASE_CONTRACT')
+            require(old_release is None or manifest['contracts'] == old_release['contracts']
+                    or format_upgrade(old_release['contracts'], manifest['contracts']), 'DEPLOY_RELEASE_CONTRACT')
             require(old_release is None or manifest['version'] != old_release['version'], 'DEPLOY_RELEASE_ALREADY_ACTIVE')
             folder = self.fs.path(LIB + '/releases/' + manifest['version'])
             if folder.exists() or folder.is_symlink():
@@ -142,7 +146,7 @@ class Deployment:
              'old_system': source['system'] if source else None, 'before': images, 'source_images': source_images,
              'history': imported, 'release': manifest, 'old_release': old_release, 'package_sha256': package_sha,
              'credential_sha256': sha((token + '\n').encode()), 'next_boundary_utc': due, 'next_period_id': period}
-        if manifest['contracts'] == CONTRACTS:
+        if manifest['contracts'] in (A6_CONTRACTS, CONTRACTS):
             p.update(schema='vps-kit.deployment.plan/v2', source={'kind': VMRACK} if latest and kind_of(latest['migration']) == VMRACK else None)
         return {**p, 'sha256': plan_hash(p)}
 
@@ -246,9 +250,9 @@ class Deployment:
                     self._initial_control(cfg, plan, plan['release']['program_sha256'])
                 elif plan['kind'] == 'upgrade':
                     c = Control(self.journal.load())
-                    if plan['release']['contracts'] == CONTRACTS and plan['old_release']['contracts'] != CONTRACTS:
+                    if format_upgrade(plan['old_release']['contracts'], plan['release']['contracts']):
                         c = commit(self.journal, 'format', {'schema':'vps-kit.format-transition/v1', 'operation_id':plan['operation_id'],
-                                   'from_contracts':plan['old_release']['contracts'], 'to_contracts':CONTRACTS,
+                                   'from_contracts':plan['old_release']['contracts'], 'to_contracts':plan['release']['contracts'],
                                    'config_sha256':cfg.fingerprint, 'backup_sha256':digest(record['backup'])}, c.view.head)
                     commit(self.journal, 'program', {'operation_id': plan['operation_id'], 'from_sha256': c.owner['program_sha256'],
                            'to_sha256': plan['release']['program_sha256']}, c.view.head)
@@ -299,9 +303,7 @@ class Deployment:
             if plan['old_release'] is not None:
                 # 必须在暂停和修改 current 之前验证目标代码，避免指针短暂指向损坏版本。
                 self.fs.verify_release(plan['old_release'])
-                compatible = (plan['old_release']['contracts'] == CONTRACTS or
-                        (not any(e['kind'] in ('format','vmrack_import') for e in control.view.events)
-                         and all(c.data['schema_version'].endswith('/v1') for c in control.configs.values())))
+                compatible = history_supported(control, plan['old_release']['contracts'])
                 new_execution = any(s['program_sha256'] == plan['release']['program_sha256'] for s in control.ledgers.values())
                 require(compatible or not new_execution, 'ROLLBACK_FORMAT_INCOMPATIBLE')
                 format_exit = not compatible  # 无运行账本时只允许文件退出，保留新格式阻断旧运行。

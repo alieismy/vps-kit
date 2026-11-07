@@ -2,6 +2,8 @@
 
 当前版本为 `0.5.0a6`，Alpha 预发布，包含 a4 的 GUID 修复与 a5 的首次安装空匹配修复，精确适配官方 `3.7.0`、`3.10.2`、`3.11.0`。本页下载和独立安装指南固定为该版本；a4/a5 本地候选及历史发布包保留，不覆盖原目录。3.11.0 的非空来源会增加一次本机 `/panel/api/server/status` GET，错误即停止；修复与验证边界见 [适配说明](3x-ui-3.11.0-compatibility.md)。
 
+当前源码另有 `0.5.0a7` 本地候选，尚未发布；下述三阶段与N天能力仅属于a7，不可用a6下载包执行。历史下载和独立安装示例仍指向原a6，不表示a7已经部署或验收。
+
 在仓库根目录使用 `python -B bin/vps-kit <工具> <动作>`，或在 Linux 中使用 `python3 -B`。查看具体参数：
 
 ```powershell
@@ -26,6 +28,9 @@ python -B bin/vps-kit reality probe --help
 | `traffic plan --local … --save …` | 新建或 revision+1 候选、脱敏差异与摘要 | 只读系统，显式保存候选；不暂停、不清零 |
 | `traffic prepare --local …` | 锁内复核、暂停目标 timer、备份、prepared | 本机维护记录与 timer；API 仅 GET |
 | `traffic apply --local …` | 改额后全量核对、提交修订和日历、安装 unit | 不改面板、不清零；是否恢复 timer 绑定已确认候选 |
+| `traffic preflight --local --out …` | a7交互或`--request`业务输入、只读发现、封装P2/P3计划 | 仅写新草稿/显式隐藏输入凭据，禁止受管路径；不暂停或改面板 |
+| `traffic apply --local --preflight-plan …` | a7按绑定摘要分派原生安装/配置维护 | 保留旧`--plan`语义；新旧参数互斥；不重放未知写入，不覆盖后续暂停 |
+| `traffic verify --local [--task …]` | a7只读聚合安装、面板、timer、授权与历史 | 不创建锁或日志；部分失败分维度报告；安装通过不代表厂商周期已验收 |
 | `traffic cancel --local …` | 取消尚未安装的 prepared 候选 | 必须核对旧契约，保留暂停；不回滚计数 |
 | `traffic check / audit --local --task …` | 当前只读条件核查 / 持久历史结构审计 | 不持有写锁、不创建文件，check 仅 GET；audit 不调用 API |
 | `traffic pause / resume / remove --local --task …` | 原生 timer 生命周期 | 显式管理目标 timer，保留历史；不启动重置 service |
@@ -43,11 +48,59 @@ python -B bin/vps-kit reality probe --help
 | `reality probe --target … --sni …` | 对明确 Target/SNI 配对逐地址检查候选 TLS 基线 | DNS/TCP/TLS 网络探测；不发送 HTTP、不修改配置 |
 | `reality probe --from-scanner … [--port …]` | 读取固定格式 CSV 后复验有限候选，保留扫描 IP | 读取指定文件及 TCP/TLS 探测；不启动或下载扫描器 |
 
-`discover` 当前针对**显式配置中已绑定的入口与完整 Client 集合**。不挑选同名 Remark 的第一条，也不将线上发现结果写回配置。P2/P3 的计划接收显式配置；交互式入口/Client 选择和友好向导尚未交付。
+`discover` 仍针对**显式配置中已绑定的入口与完整 Client 集合**。不挑选同名 Remark 的第一条，也不将线上发现结果写回配置。P2/P3 原计划接口继续接收显式配置；a7新增的交互入口为下面的 `preflight`，不是改变原discover的语义。
 
 上述 `--local` 写接口仅完成本地契约验证，尚未取得真实 Linux/面板集成验收证据。r2 接管通过 `deployment-plan --kind migrate`，轮换凭据通过 `--kind credential`；没有 `run/reset` 通用清零入口。修改业务配置仍使用 revision+1 的 `plan → prepare → apply`。普通 P2 创建拒绝未经 P3 接管的 r2；已完成接管后的所有写管理和执行保留新锁→旧锁顺序，并核对旧入口退役。
 
 选项必须使用完整名称；不接受 `--token`、`--loc` 等隐式缩写。`discover` 使用 `--token-file` 指定的受保护文件；P2 管理 GET 使用固定凭据文件，执行器使用 systemd LoadCredential。Token 不进入 argv、计划或账本。
+
+## 三阶段入口（a7 本地候选）
+
+适用于Linux/root、本机回环面板、单个VLESS入站及其完整1—16个客户端。先通过面板和厂商控制台核对额度单位、重置时区和真实边界；工具默认按厂商双向预算除以2，不读取厂商账户。面板限额必须已对齐，较低值需明确保留；三阶段不自动改额或清零。已有任务需要手工改面板时，仍先走原P2 `plan → prepare → 人工对齐 → apply`，不要在活动timer下直接改额。
+
+新主机使用与运行源码匹配的本地a7包；已有a6任务须先通过原P3单独升级，再使用新增入口，不能把程序升级与业务变更混成一次apply。下面仅为后续获准目标环境的用法，**本轮开发没有执行这些本机管理命令**。所有尖括号值需替换；草稿目录和祖先须root所有、不可被其他用户写入，目录建议0700、请求与凭据文件0600，输出文件不得预先存在。
+
+```bash
+# 新主机交互预检；Token只从TTY隐藏读取，两个输出均在正式管理区之外。
+python3 -B bin/vps-kit traffic preflight --local \
+  --package '<本地a7包绝对路径>' --package-sha256 '<包SHA256>' \
+  --credential-out /root/vps-kit-setup-a7/token.candidate \
+  --out /root/vps-kit-setup-a7/preflight.json --display-timezone Asia/Singapore
+
+# apply使用上一阶段保存的原计划；批处理必须填写该计划的外层SHA256。
+python3 -B bin/vps-kit traffic apply --local \
+  --preflight-plan /root/vps-kit-setup-a7/preflight.json \
+  --expect-preflight-sha256 '<PREFLIGHT_READY返回的sha256>'
+python3 -B bin/vps-kit traffic verify --local --display-timezone Asia/Singapore
+```
+
+已有任务preflight不传package或credential参数，凭据、对象和未修改字段从现役配置继承。仅修改展示时区不创建revision；无业务差异返回 `PREFLIGHT_NO_CHANGE`，暂停任务如需启用则转原 `resume`。新建默认paused，选择enabled只授权未来自然账期，不在安装时重置。重复apply先检查失败/未决，原安装complete但resume未确认时不会返回 `ALREADY_APPLIED`。
+
+批处理用 `--request /root/vps-kit-setup-a7/request.json` 替代业务询问，新装用 `--token-file` 替代隐藏输入（不得与 `--credential-out` 同传）。以下为**合成字段示例**，ID、额度、时区、首次边界及各项声明必须按实际现场填写；不应直接据此授权真实对象：
+
+```json
+{
+  "schema": "vps-kit.traffic.setup-request/v1",
+  "panel_url": "https://panel.example.invalid:8443/example",
+  "connect_address": "127.0.0.1",
+  "allow_loopback_http": false,
+  "inbound_id": 7,
+  "provider": {"amount": "500", "unit": "GB", "reserve_percent": 0, "unit_confirmed": true},
+  "quota_selection": "calculated",
+  "schedule": {"kind": "monthly-calendar", "day": 22, "time": "15:44:25", "timezone": "America/Toronto", "short_month": "not-applicable", "first_boundary_utc": "2027-01-22T20:44:25Z"},
+  "inbound_policy": "stop",
+  "client_policies": [{"record_id": 11, "policy": "stop"}],
+  "activation": "paused",
+  "attestations": {"admin_scope": true, "local_accounting": true, "other_reset_jobs_absent": true},
+  "boundary_confirmed": true
+}
+```
+
+月度每月1号使用 `day:1`；短月29—31日须明确skip或clamp-last-day。固定周期的schedule替换为 `{ "kind":"fixed-interval", "interval_days":30, "anchor_local":"2027-01-22T15:44:25", "timezone":"America/Toronto", "first_boundary_utc":"2027-01-22T20:44:25Z" }`。固定天数从UTC锚点按N×86400秒推进，跨DST时当地显示时刻可能变化，不按上次运行时间续算。非30天保存为config/v3，旧v1/v2不被改写；旧VMRack脚本接管仍限30天。离线锚点转换可使用 `traffic anchor --local-time … --timezone … --interval-days 7`。
+
+输出中的 `get_calls` 区分候选发现、旧契约、严格复核和原生计划读取；无变化和失败结果同样报告已尝试的调用，失败请求也计入，错误结果的 `read_calls` 为其合计。批处理额度不匹配时，`quota_alignment` 给出实际/建议bytes和后续入口；已有任务须经P2暂停备份后对齐，不能在活动timer下直接改额。计数只按apply当前读数核对，不保存跨预检快照、不承诺检测两阶段之间的外部清零。凭据候选一旦成功写入，后续失败会保留并报告用途，修正问题后显式用 `--token-file` 复用，不覆盖或自动删除；若保存本身失败，`credential_candidate_save=NOT_CONFIRMED` 表示可能存在未完整写入或未确认持久化的候选，先检查原目标，不能直接复用或认为未创建。
+
+`verify` 的 `VERIFY_PASS` 只证明本机只读条件；`NOT_OBSERVED` 表示尚未观察到自然账期执行，`RECORDED_COMPLETE` 仅表示历史记录有效，`current_cycle_alignment` 始终为 `UNVERIFIED`。读取不完整或存在读竞争时，不保留授权成功状态；未知证据显示 `NOT_ASSESSED`，不冒充已知失败，历史授权日期仍可保留。漏期与未决优先于paused，不自动补跑。`recovery_policy_notice` 提醒：quota-recovery仅是授权，不能证明停用原因；长期人工停用须先暂停任务或将客户端设为hold。新模式退出码：0成功，1验证不通过/不完整，2输入或现场契约阻断，3其他本地环境/I/O失败，130用户中断。旧动作的返回和退出码保持原义。
 
 ## REALITY 候选探针
 

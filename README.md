@@ -7,7 +7,7 @@
 
 仓库包含 Python 源码、合成测试、离线打包工具和操作文档。它不安装或升级 3X-UI/Xray，不创建代理节点，也不修改服务商的流量账单；流量重置操作的对象是 **3X-UI 面板计数**。
 
-**当前版本：`0.5.0a6`，Alpha 预发布。** 修复首次安装时 systemd 空匹配被误判为主机命令失败的问题，并保留 a4 的 3X-UI `3.11.0` 本机来源 GUID 修复，保留 `3.7.0`、`3.10.2`；详见 [适配说明](doc/3x-ui-3.11.0-compatibility.md)。源码核对和本地测试不代表真实面板写入、Linux/systemd 或生产业务验收完成。
+**当前源码：`0.5.0a7` 本地开发候选，未发布；现有下载版本仍为 `0.5.0a6` Alpha。** a7 新增 `traffic preflight → apply → verify` 和固定 N 天账期，复用 P2/P3，三阶段均不清零或自动改额；用法见 [CLI 参考](doc/cli.md#三阶段入口a7-本地候选)。a6 的首次安装与 3.11.0 本机来源 GUID 修复继续保留，仍精确适配 `3.7.0`、`3.10.2`、`3.11.0`；详见 [适配说明](doc/3x-ui-3.11.0-compatibility.md)。本地测试不代表真实面板写入、Linux/systemd 或生产业务验收完成。
 
 ## 从哪里开始
 
@@ -53,7 +53,7 @@ python -B bin/vps-kit traffic calendar --config doc/fixtures/3.11.0/config.json
 python -B bin/vps-kit traffic units --config doc/fixtures/3.11.0/config.json
 ```
 
-这些命令不读真实凭据、不发送 HTTP、不修改 timer/service；`units` 只输出 unit 文本。预期依次可见 `0.5.0a6`、帮助、`CONFIG_VALID`、`READ_CONTRACT_PASS`、`STATE_CONTRACT_VALID`、日历预览和 unit 文本。合成发现应标记 `evidence_mode=SYNTHETIC`、`http_calls=0`、`read_calls=5`。样例账本的“已完成”仅是测试数据。
+这些命令不读真实凭据、不发送 HTTP、不修改 timer/service；`units` 只输出 unit 文本。从当前源码运行版本为 `0.5.0a7`，从已发布 a6 包运行仍为 `0.5.0a6`；随后可见帮助、`CONFIG_VALID`、`READ_CONTRACT_PASS`、`STATE_CONTRACT_VALID`、日历预览和 unit 文本。合成发现应标记 `evidence_mode=SYNTHETIC`、`http_calls=0`、`read_calls=5`。样例账本的“已完成”仅是测试数据。
 
 ### 支持什么
 
@@ -144,8 +144,8 @@ python -B bin/vps-kit traffic package-verify --help
 如需生成离线包，在仓库根目录执行下列命令，输出文件必须尚不存在；将构建输出的 `sha256` 值代入校验命令。包内同时包含三版本合成示例，不能直接当作生产配置：
 
 ```powershell
-python -B bin/vps-kit traffic package-build --source . --output vps-kit-0.5.0a6.zip
-python -B bin/vps-kit traffic package-verify --package vps-kit-0.5.0a6.zip --expect-sha256 '<构建输出的sha256>'
+python -B bin/vps-kit traffic package-build --source . --output vps-kit-0.5.0a7.zip
+python -B bin/vps-kit traffic package-verify --package vps-kit-0.5.0a7.zip --expect-sha256 '<构建输出的sha256>'
 ```
 
 | 目录 | 内容 |

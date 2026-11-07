@@ -62,9 +62,11 @@ class Control:
         kind, p = event["kind"], event["payload"]
         if kind == 'format':
             fields(p, 'schema operation_id from_contracts to_contracts config_sha256 backup_sha256', 'FORMAT_FIELDS')
-            from .package import OLD_CONTRACTS, CONTRACTS
-            require(p['schema'] == 'vps-kit.format-transition/v1' and p['from_contracts'] == OLD_CONTRACTS
-                    and p['to_contracts'] == CONTRACTS and not self.formats, 'FORMAT_TRANSITION')
+            from .package import format_upgrade
+            require(p['schema'] == 'vps-kit.format-transition/v1'
+                    and format_upgrade(p['from_contracts'], p['to_contracts'])
+                    and len(self.formats) < 2
+                    and (not self.formats or self.formats[-1]['to_contracts'] == p['from_contracts']), 'FORMAT_TRANSITION')
             uuid_value(p['operation_id'])
             self.ready()
             require(p['config_sha256'] == self.config.fingerprint and type(p['backup_sha256']) is str

@@ -24,6 +24,7 @@ def add_arguments(actions):
         if name == 'anchor':
             p.add_argument('--local-time',required=True)
             p.add_argument('--timezone',required=True)
+            p.add_argument('--interval-days', type=int, default=30)
             continue
         if name in ("calendar", "units", "plan"):
             p.add_argument("--config", required=True)
@@ -33,7 +34,14 @@ def add_arguments(actions):
             p.add_argument("--activation", choices=("paused", "enabled"), required=True)
             p.add_argument("--attestations", required=True)
             p.add_argument("--save", required=True)
-        elif name in ("prepare", "apply", "cancel"):
+        elif name == 'apply':
+            modes = p.add_mutually_exclusive_group(required=True)
+            modes.add_argument('--plan')
+            modes.add_argument('--preflight-plan')
+            p.add_argument('--expect-sha256')
+            p.add_argument('--expect-preflight-sha256')
+            p.add_argument('--display-timezone')
+        elif name in ("prepare", "cancel"):
             p.add_argument("--plan", required=True)
             p.add_argument("--expect-sha256", required=True)
         elif name not in ("calendar", "units"):
@@ -83,8 +91,13 @@ def audit(control):
 def run(args):
     if args.action == 'anchor':
         from .calendar import anchor_from_local
+        from .contracts import MAX_INT, integer
+        seconds = integer(args.interval_days, 'CONFIG_INTERVAL', 1, MAX_INT // 86400) * 86400
         return {'result':'ANCHOR_CONVERTED','anchor_utc':anchor_from_local(args.local_time,args.timezone),
-                'interval_seconds':2592000,'script_writes':0,'authorization':'NOT_GRANTED'}
+                'interval_seconds':seconds,'script_writes':0,'authorization':'NOT_GRANTED'}
+    if args.action == 'apply':
+        require(args.plan and args.expect_sha256 and not args.preflight_plan and not args.expect_preflight_sha256 and not args.display_timezone,
+                'CLI_APPLY_MODES')
     if args.action in ("calendar", "units"):
         cfg = parse_config(read_file(args.config))
         return ({"result": "CALENDAR_PREVIEW", **preview(cfg, datetime.now(timezone.utc)), "script_writes": 0}

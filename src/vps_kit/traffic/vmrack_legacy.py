@@ -57,7 +57,8 @@ def verify_source(source, cfg, evidence):
     require(old['EXPECTED_TOTAL_BYTES'] == str(amount * 1024**3), 'VMRACK_PROFILE_MIXED')
     require(old['INBOUND_REMARK'] == d['inbound']['remark']
             and any(c['email'] == old['CLIENT_EMAIL'] for c in d['clients']), 'VMRACK_OBJECT_BINDING')
-    require(d['schedule'].get('kind') == 'fixed-interval', 'VMRACK_FIXED_REQUIRED')
+    require(d['schedule'].get('kind') == 'fixed-interval'
+            and d['schedule']['interval_seconds'] == FIXED_SECONDS, 'VMRACK_FIXED_REQUIRED')
     # 商家可改变锚点，但接管必须明确再次证明本台供应商边界，不能沿用另一台标签。
     require(evidence['provider_anchor_utc'] == d['schedule']['anchor_utc'], 'VMRACK_ANCHOR_BINDING')
     require(evidence['provider_amount_gib'] == amount and type(evidence['provider_amount_gib']) is int,
