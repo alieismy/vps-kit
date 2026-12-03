@@ -20,6 +20,7 @@ PUBLIC_ROOT_FILES = ('bin/vps-kit', 'pyproject.toml', 'README.md', 'LICENSE',
                      'SECURITY.md', 'CONTRIBUTING.md', 'CHANGELOG.md')
 PUBLIC_DOCS = (
     'README.md', 'cli.md', '3x-ui-3.11.0-compatibility.md',
+    'reality-dmit-los-angeles.md', 'reality-target-strategy.md', 'reality-vmrack-los-angeles.md',
     'l2-l3-isolated-acceptance-plan.md',
     'l2-l3-isolated-acceptance-review-20261024.md',
     'l2-l3-isolated-acceptance-review-20261025.md',

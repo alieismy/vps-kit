@@ -8,12 +8,13 @@ import time
 import urllib.parse
 
 from . import probe
-from .discovery import SCHEMA
+from .discovery import SCHEMA, BROAD_SCHEMA
 from .inputs import Candidate, ProbeError, dns_name
 from .sources import MAX_RESPONSE, public_ipv4
 
 
 GROUPS = {'same_asn', 'nearby_institutions'}
+EXTENDED_GROUPS = GROUPS | {'user_supplied', 'public_candidates'}
 
 
 def read_candidates(path):
@@ -27,7 +28,7 @@ def read_candidates(path):
         if len(raw) > MAX_RESPONSE:
             raise ProbeError('CANDIDATE_FILE_SIZE_OR_TYPE')
         data = json.loads(raw.decode('utf-8-sig'))
-        if (data['schema'] != SCHEMA or data['result'] not in ('DISCOVERY_COMPLETE', 'DISCOVERY_PARTIAL')
+        if (data['schema'] not in (SCHEMA, BROAD_SCHEMA) or data['result'] not in ('DISCOVERY_COMPLETE', 'DISCOVERY_PARTIAL')
                 or not isinstance(data['candidates'], list) or len(data['candidates']) > 400):
             raise ValueError()
         vps_ip = public_ipv4(data['vps_ipv4'])
@@ -38,7 +39,8 @@ def read_candidates(path):
                 raise ProbeError('SELF_TARGET_ADDRESS')
             groups = row['groups']
             if (type(row['port']) is not int or row['port'] != 443 or not isinstance(groups, list)
-                    or not groups or any(not isinstance(g, str) or g not in GROUPS for g in groups)):
+                    or not groups or any(not isinstance(g, str) or g not in
+                                        (EXTENDED_GROUPS if data['schema'] == BROAD_SCHEMA else GROUPS) for g in groups)):
                 raise ValueError()
             key = (domain, address)
             if key not in seen:
@@ -125,10 +127,11 @@ def verify(sources, vps_ip, rows, *, timeout=5, samples=3, limit=20):
     context = probe.create_context()
     http_context = probe.create_context()
     http_context.set_alpn_protocols(['http/1.1'])
+    groups = EXTENDED_GROUPS if any(set(r['groups']) - GROUPS for r in rows) else GROUPS
     report = {'schema': 'vps-kit.reality-verification/v1', 'result': 'VERIFICATION_COMPLETE',
               'started_at': probe.timestamp(), 'vps_ipv4': vps_ip, 'environment': probe.environment(),
               'vantage': 'EXECUTING_HOST_NOT_ATTESTED_AS_VPS', 'script_writes': 0,
-              'reality': 'NOT_TESTED', 'results': [], 'groups': {g: [] for g in sorted(GROUPS)},
+              'reality': 'NOT_TESTED', 'results': [], 'groups': {g: [] for g in sorted(groups)},
               'issues': [], 'connections_attempted': 0, 'candidates_omitted': max(0, len(rows)-limit),
               'samples_per_address': samples, 'automatic_retry': False, 'address_family': 'IPv4'}
     try:
@@ -168,6 +171,7 @@ def verify(sources, vps_ip, rows, *, timeout=5, samples=3, limit=20):
             if 'nearby_institutions' in row['groups']:
                 item['groups'].append('nearby_institutions')
                 item['institution_evidence'] = 'DISCOVERY_FILE_NOT_REQUERIED'
+            item['groups'].extend(g for g in ('user_supplied', 'public_candidates') if g in row['groups'])
             candidate = Candidate(address, 443, domain, sni_source='discovery_revalidated_dns')
             for _ in range(samples):
                 report['connections_attempted'] += 1

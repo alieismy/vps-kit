@@ -498,6 +498,12 @@ python3 -B "$kit" traffic deployment-audit --local
 | 当地路径与实际升级 | 本次未探测公共候选、未执行 VPS 安装或 P3 事务；七地区当地路径、实际 REALITY 和真实 Linux/systemd 升级仍未验证 |
 
 
+## REALITY 跨 VPS 候选推荐
+
+新增 `reality recommend --vps-ip <公网IPv4> --location "Los Angeles, California, US" --domain www.ipam.ucla.edu`。也可用 `--latitude` / `--longitude` 明确坐标。该动作从执行主机完成多来源发现、TLS/HEAD 验证和分档排序，不修改配置。原 `discover` / `verify` / `probe` 行为保留。
+
+参数、完整保存/查看命令、退出码、免费来源预算与证据限制统一见 [REALITY Target 选择策略](reality-target-strategy.md)。新版推荐嵌入的发现报告使用 `vps-kit.reality-candidates/v2`，增加 `user_supplied` / `public_candidates` 分组；当前 `verify` 接受 v1/v2，旧固定源码包只支持 v1，且没有 `recommend`。推荐报告为 `vps-kit.reality-recommendation/v2`。短名单只推荐固定 IPv4＋SNI 配对，`domain_assessments` 单独记录域名地址覆盖及完整技术策略资格；`target_outside_gfw=NOT_VERIFIED` 与 `adoption_status=PENDING_REQUIRED_CHECKS` 明确表示尚不能直接采用。
+
 ## REALITY 候选发现与验证（基础版）
 
 以下为当前本地源码新增入口，不包含在既有 a6 下载附件中。运行期仅使用 Python 标准库，沿用上文 REALITY 探针的 CPython/OpenSSL 能力要求，无需 root。使用独立源码目录运行，不覆盖现役 `/usr/local/lib/vps-kit/current`，不调用 `traffic` 部署或面板接口。

@@ -28,6 +28,21 @@ def add_arguments(tools):
     verify.add_argument('--samples', default='3', help='每个地址计划采样次数，1–5；不是失败重试')
     verify.add_argument('--max-candidates', default='20', help='最多验证 1–40 个域名/IP 配对；省略项显式报告')
     verify.add_argument('--timeout', default='5', help='连接/握手/HTTP 阶段超时，0.1–30 秒；不含 OS DNS 等待')
+    recommend = actions.add_parser('recommend', help='跨机构发现、从执行主机验证并按同 ASN 优先策略推荐')
+    recommend.add_argument('--vps-ip', required=True, help='执行测试的 VPS 公网 IPv4')
+    recommend.add_argument('--location', help='城市[, 州全名], 国家代码，如 Los Angeles, California, US；同名不唯一时返回选项')
+    recommend.add_argument('--latitude', help='明确纬度；与 longitude 一起使用，不能与 location 同用')
+    recommend.add_argument('--longitude', help='明确经度')
+    recommend.add_argument('--country', help='坐标模式可选的两位国家代码，用于镜像目录发现顺序')
+    recommend.add_argument('--domain', action='append', default=[], help='优先验证的基准/补充域名；不再受分组过滤')
+    recommend.add_argument('--radius-km', default='100', help='机构发现半径，1–500 km；不是主机位置')
+    recommend.add_argument('--institution-pages', default='1', help='六类机构各读取 1–3 页')
+    recommend.add_argument('--max-domains', default='40', help='公开 DNS 查询域名预算，1–100')
+    recommend.add_argument('--max-candidates', default='80', help='总配对验证预算，1–160；未测项显式报告')
+    recommend.add_argument('--samples', default='3', help='每配对 1–5 次 TLS 采样')
+    recommend.add_argument('--top', default='10', help='推荐不同域名数量，1–30')
+    recommend.add_argument('--max-connect-ms', default='150', help='候选最大 TCP+TLS 耗时预算，1–30000 ms；非官方阈值')
+    recommend.add_argument('--timeout', default='5', help='单阶段超时，0.1–30 秒；不含 OS DNS 等待')
 
 
 def numeric(value, low, high, integer=False):
@@ -46,7 +61,42 @@ def run_workflow(args):
         from .discovery import discover
         from .verification import read_candidates, verify
         timeout = numeric(args.timeout, 0.1, 30)
-        if args.action == 'discover':
+        if args.action == 'recommend':
+            from .recommendation import recommend, location_query
+            from .inputs import dns_name
+            ip = public_ipv4(args.vps_ip)
+            if (args.latitude is None) != (args.longitude is None):
+                raise ProbeError('COORDINATES_PAIR_REQUIRED')
+            center = coordinates(args.latitude, args.longitude) if args.latitude is not None else None
+            if bool(args.location) == (center is not None):
+                raise ProbeError('LOCATION_OR_COORDINATES_REQUIRED')
+            country = args.country.upper() if args.country else None
+            if country and (len(country) != 2 or not country.isascii() or not country.isalpha()):
+                raise ProbeError('COUNTRY_CODE_INVALID')
+            if args.location:
+                _, inferred_country = location_query(args.location)
+                if country and country != inferred_country:
+                    raise ProbeError('LOCATION_COUNTRY_CONFLICT')
+            radius = numeric(args.radius_km, 1, 500)
+            pages = numeric(args.institution_pages, 1, 3, True)
+            limit = numeric(args.max_domains, 1, 100, True)
+            candidate_limit = numeric(args.max_candidates, 1, 160, True)
+            samples = numeric(args.samples, 1, 5, True)
+            top = numeric(args.top, 1, 30, True)
+            latency = numeric(args.max_connect_ms, 1, 30000)
+            domains = list(dict.fromkeys(dns_name(d) for d in args.domain))
+            if len(domains) > limit:
+                raise ProbeError('EXPLICIT_DOMAINS_EXCEED_LIMIT')
+            report = recommend(PublicSources(timeout), ip, center=center, location=args.location, country=country,
+                               radius=radius, pages=pages, limit=limit, extra_domains=domains,
+                               samples=samples, candidate_limit=candidate_limit, top=top, max_connect_ms=latency)
+            if report['result'] == 'LOCATION_SELECTION_REQUIRED':
+                code = 2
+            elif report['result'] == 'CANCELLED':
+                code = 130
+            else:
+                code = 0 if report['result'] == 'RECOMMENDATION_COMPLETE' and report['ranking']['shortlist'] else 1
+        elif args.action == 'discover':
             ip = public_ipv4(args.vps_ip)
             if (args.latitude is None) != (args.longitude is None):
                 raise ProbeError('COORDINATES_PAIR_REQUIRED')
@@ -82,7 +132,7 @@ def run_workflow(args):
 
 
 def run(args):
-    if getattr(args, 'action', 'probe') in ('discover', 'verify'):
+    if getattr(args, 'action', 'probe') in ('discover', 'verify', 'recommend'):
         return run_workflow(args)
     report = {'result': 'FAIL', 'schema': 'vps-kit.reality-probe/v1', 'results': [],
               'http': 'NOT_TESTED', 'reality': 'NOT_TESTED', 'script_writes': 0,

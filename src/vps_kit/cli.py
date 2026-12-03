@@ -55,7 +55,7 @@ def main(argv=None):
         args = parser().parse_args(argv)
         if args.tool == 'reality':
             if not args.action:
-                print(json.dumps({'version': __version__, 'tool': 'reality', 'actions': ['probe', 'discover', 'verify'],
+                print(json.dumps({'version': __version__, 'tool': 'reality', 'actions': ['probe', 'discover', 'verify', 'recommend'],
                                   'network': 'EXPLICIT_ACTION_ONLY', 'script_writes': 0}))
                 return 0
             report, code = reality_commands.run(args)

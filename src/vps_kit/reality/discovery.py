@@ -3,10 +3,17 @@ import urllib.parse
 
 from .inputs import ProbeError, dns_name
 from .probe import timestamp
-from .sources import MIRRORS, coordinates, distance_km, public_ipv4
+from .sources import MIRRORS, MIRROR_MASTER, INSTITUTION_TYPES, coordinates, distance_km, public_ipv4
 
 
 SCHEMA = 'vps-kit.reality-candidates/v1'
+BROAD_SCHEMA = 'vps-kit.reality-candidates/v2'
+GENERAL_SEEDS = (
+    ('dl.google.com', 'https://github.com/XTLS/REALITY'),
+    ('www.microsoft.com', 'https://www.microsoft.com/'),
+    ('www.apple.com', 'https://www.apple.com/'),
+    ('www.amazon.com', 'https://www.amazon.com/'),
+)
 # 用户提供材料及公开官网中的发现线索；每次都重新解析和查 ASN，不固定可用性或归属。
 SEEDS = (
     ('marklib.com', 'https://www.nodeseek.com/post-1098682-1'),
@@ -17,11 +24,11 @@ SEEDS = (
 )
 
 
-def institution_candidates(records, center, radius):
+def institution_candidates(records, center, radius, *, kinds=('education', 'facility')):
     found, rejected, seen = [], 0, set()
     for record in records:
         try:
-            if record['status'] != 'active' or not set(record['types']) & {'education', 'facility'}:
+            if record['status'] != 'active' or not set(record['types']) & set(kinds):
                 continue
             locations = [coordinates(x['geonames_details']['lat'], x['geonames_details']['lng'])
                          for x in record['locations']]
@@ -53,7 +60,8 @@ def institution_candidates(records, center, radius):
     return sorted(found, key=lambda x: ('education' not in x['types'], x['distance_km'], x['ror'])), rejected
 
 
-def discover(sources, vps_ip, *, center=None, radius=100, pages=3, limit=40, extra_domains=()):
+def discover(sources, vps_ip, *, center=None, radius=100, pages=3, limit=40, extra_domains=(),
+             scope='legacy', country=None):
     vps_ip = public_ipv4(vps_ip)
     extra_domains = [dns_name(d) for d in extra_domains]
     report = {'schema': SCHEMA, 'result': 'DISCOVERY_COMPLETE', 'created_at': timestamp(),
@@ -61,6 +69,10 @@ def discover(sources, vps_ip, *, center=None, radius=100, pages=3, limit=40, ext
               'candidates': [], 'not_matched': [], 'issues': [], 'coverage': {}, 'script_writes': 0,
               'validation': 'NOT_TESTED', 'address_family': 'IPv4', 'paid_api': False}
     report['vps_network'] = sources.network(vps_ip)
+    broad = scope == 'broad'
+    if broad:
+        report['schema'] = BROAD_SCHEMA
+        report['groups'].update(user_supplied=[], public_candidates=[])
     if center is None:
         try:
             report['location'] = sources.location(vps_ip)
@@ -73,8 +85,11 @@ def discover(sources, vps_ip, *, center=None, radius=100, pages=3, limit=40, ext
     institutions = []
     if center is not None:
         try:
-            records, coverage = sources.institutions(*center, radius, pages)
-            institutions, rejected = institution_candidates(records, center, radius)
+            options = {'kinds': INSTITUTION_TYPES} if broad else {}
+            records, coverage = sources.institutions(*center, radius, pages, **options)
+            institutions, rejected = institution_candidates(records, center, radius, **options)
+            if broad:
+                institutions.sort(key=lambda x: (x['distance_km'], x['ror']))
             report['coverage']['ror'] = {**coverage, 'radius_km': radius, 'invalid_records': rejected}
             for query in coverage.get('queries', []):
                 if query['error']:
@@ -98,14 +113,17 @@ def discover(sources, vps_ip, *, center=None, radius=100, pages=3, limit=40, ext
         add(domain, 'USER_DOMAIN')
     for domain, source in SEEDS:
         add(domain, source)
+    if broad:
+        for domain, source in GENERAL_SEEDS:
+            add(domain, source)
     for index in range(2):
         for institution in institutions:
             if index < len(institution['domains']):
                 add(institution['domains'][index], institution['ror'], institution)
     try:
-        mirrors = sources.mirrors()
+        mirrors = sources.regional_mirrors(country) if broad else sources.mirrors()
         for domain in mirrors:
-            add(domain, MIRRORS)
+            add(domain, MIRROR_MASTER if broad else MIRRORS)
         report['coverage']['mirror_domains'] = len(mirrors)
     except ProbeError as error:
         report['issues'].append({'source': 'Debian', 'code': error.code})
@@ -153,6 +171,8 @@ def discover(sources, vps_ip, *, center=None, radius=100, pages=3, limit=40, ext
                 groups.append('same_asn')
             if item['institutions']:
                 groups.append('nearby_institutions')
+            if broad:
+                groups.append('user_supplied' if item['sni'] in extra_domains else 'public_candidates')
             if not groups:
                 report['not_matched'].append({'sni': item['sni'], 'address': address,
                                               'code': 'NO_GROUP_MATCH' if network else 'ASN_UNKNOWN'})

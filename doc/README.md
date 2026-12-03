@@ -10,7 +10,9 @@
 |---|---|
 | [3X-UI 3.11.0 适配说明](3x-ui-3.11.0-compatibility.md) | 本次上游核对、兼容边界与新增运行验收待办 |
 | [CLI 参考](cli.md) | 所有已实现动作、参数入口及副作用 |
-| [DMIT Los Angeles REALITY 候选操作手册](reality-dmit-los-angeles.md) | 上传固定提交源码包到独立目录、核对 SHA256、发现候选、分批验证、查看与下载报告；保持现役配置不变 |
+| [REALITY Target 策略与跨 VPS 推荐](reality-target-strategy.md) | 官方同 ASN 建议、跨机构发现、IP＋物理位置的一步实测排序、预算与验收边界 |
+| [VMRack Los Angeles REALITY 推荐测试](reality-vmrack-los-angeles.md) | 使用已交付的 recommend v2 固定包，上传校验、独立测试、断线接续及 recommendation.json 下载 |
+| [DMIT Los Angeles REALITY 候选操作手册](reality-dmit-los-angeles.md) | 上传固定提交源码包到独立目录、核对 SHA256、发现候选、分批验证、查看与下载报告；第 12 节记录 2026-12-03 VPS 实测、UCLA 补测、主备建议及待验证项；保持现役配置不变 |
 | [VPS 安装与七地区人工复验](cli.md#vps-安装与七地区人工复验) | `v0.5.0a3` 独立安装、升级、候选 Target/SNI、TLS/HTTP/REALITY 分步复验；美国出口历史测量与当地待验证状态分开记录 |
 | [开发与贡献](../CONTRIBUTING.md) | 环境、离线回归、curl 回环与贡献边界 |
 | [安全报告](../SECURITY.md) | 漏洞报告及最小材料要求 |

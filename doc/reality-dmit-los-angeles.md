@@ -1,119 +1,163 @@
 # DMIT Los Angeles：REALITY 候选发现与验证操作手册
 
-适用日期：2026-12-03。本手册固定使用提交 `3b3ef442613d88977e1b5cdcae5b19fc4e8bc673` 导出的源码包，包含 `reality discover` / `reality verify`；既有 a6 发行附件不包含这两个入口。本文是操作步骤，不是该 VPS 已运行成功的验收记录。参数和数据契约以 [CLI 参考](cli.md#reality-候选发现与验证基础版)为准。
+适用日期：2026-12-03。本手册固定使用提交 `3b3ef442613d88977e1b5cdcae5b19fc4e8bc673` 导出的源码包，包含 `reality discover` / `reality verify`；既有 a6 发行附件不包含这两个入口。第 1—11 节为操作步骤与评估标准；第 12 节记录用户于 2026-12-03 提供的 DMIT Los Angeles VPS 实测及 UCLA 补测，仅达到其中明确列出的验证层级。参数和数据契约以 [CLI 参考](cli.md#reality-候选发现与验证基础版)为准。
+
+已完成本轮运行的读者，可直接查看第 12 节的结果、主备建议和补测清单；无需重新上传或全量验证。
 
 ## 1. 范围与前提
 
 本流程从 Windows 上传已生成的固定源码包，在 DMIT Los Angeles VPS 的独立目录中发现并验证候选，最后下载报告。不再读取工作区源码进行打包，也不重新生成校验文件。
 
-- 默认使用 root 和 Bash；Windows 使用 PowerShell，已有 `ssh.exe`、`scp.exe`，不需要在 Windows 打包或解压。
+- 默认使用 root 和 Bash；连接与文件传输使用已经配置好私钥的现有客户端。Windows PowerShell 仅用于本地校验和结果压缩，不要求 Windows OpenSSH 可用。
 - VPS 已有 CPython 3.11+、OpenSSL 3、系统 CA 信任证书，以及 `tar`、`sha256sum`。先检查能力，失败时停止，不自动安装或替换依赖。
-- 采用已有 SSH 认证方式。非默认 SSH 端口在第一步填写；若使用专用私钥，在各 `ssh.exe` / `scp.exe` 调用中使用现有的 `-i` 参数，不把私钥放进源码包。
+- 沿用现有客户端中的服务器地址、端口、用户名和私钥设置；不要求导出或发送私钥，不修改服务器认证配置。
 - 源码包由指定提交的 `git archive` 生成，包含该提交的源码、测试和文档，不含 `.git` 或工作区未提交的 `traffic` 源码、测试、调度说明及混合文档改动。包中保留该提交已有的 `traffic` 基线代码，但本流程不执行它的操作命令。
 - 不执行 `pip install`、`traffic` 动作、systemd 操作、面板 API 调用或 Target/SNI 切换。
 - 不覆盖现役 `/usr/local/lib/vps-kit/current`，不改动 3X-UI、Xray、DNS、SSH、防火墙或订阅配置。
-- 原始源码包和校验文件保持不变。新增文件仅为 Windows 临时目录中的本次参数/下载报告，以及 VPS 的 `/root/reality-candidate-runs/<本次唯一编号>/`。
+- 原始源码包和校验文件保持不变。新增文件仅为选定的 Windows 下载目录中的报告/结果 ZIP，以及 VPS 的 `/root/reality-candidate-runs/<本次唯一编号>/`。
 
 发现阶段访问公开数据源，验证阶段向候选发送 TCP/TLS 和有限 HTTP HEAD 请求。它们会使用 VPS 的现有网络路径；透明代理、TUN 和系统路由仍可能影响结果。工具不验证执行主机确实拥有输入的 VPS IP，因此应确认 SSH 登录的是目标 DMIT Los Angeles 主机。
 
-## 2. Windows：选择现成文件、校验、上传并登录 VPS
+## 2. 校验固定包，通过现有私钥客户端上传
 
-使用已经生成的两个文件，保持文件名不变并放在同一目录：
+本流程使用你已经能够成功登录 VPS 的客户端及其 SFTP/文件传输功能。客户端名称和界面可能不同，以下按目录和文件说明，不假定具体菜单。Windows OpenSSH 与现有客户端不一定共享私钥，本流程不调用 `ssh.exe` 或 `scp.exe`，也不要求修改服务器认证方式。
+
+### 2.1 Windows：只校验现成文件
 
 | 项目 | 固定值 |
 |---|---|
 | 源码提交 | `3b3ef442613d88977e1b5cdcae5b19fc4e8bc673` |
-| 本机默认目录（相对仓库根目录） | `.tmp/local/reality-source-package/3b3ef44/` |
+| 默认包目录（相对仓库根目录） | `.tmp/local/reality-source-package/3b3ef44/` |
 | 源码包 | `source.tar.gz`，484,474 字节 |
 | 校验文件 | `source.tar.gz.sha256`，ASCII 编码、LF 换行 |
 | 源码包 SHA256 | `cd7d54a02630a0d4abf1cb4b19323b367b3eaa5f037761bc95be7508c6f90b03` |
 
-在 **vps-kit 仓库根目录**打开 PowerShell，输入包目录时直接回车即可使用默认目录；如果已将两个文件移到其他位置，可以在任意目录打开 PowerShell并输入包目录的完整路径。不要输入压缩包文件本身的路径。如 SSH 端口不是 22，先修改 `$SshPort`。
-
-脚本先检查固定 SHA256 和原校验文件内容，任何不匹配都停止，不会用现有文件重新计算并覆盖校验清单。文件缺失时应找回这两个既有制品，不执行工作区打包命令。
-
-**本手册在源码包生成后更新；源码包内同名手册保留提交时的旧版本。请以本文件的固定包上传步骤为准，不执行包内旧版手册的重新打包步骤。无需重建源码包。**
-
-保留这个 PowerShell 窗口，最后下载报告时复用变量。脚本不改变 Git 状态，不提交或发布源码。
+**先只复制下面的函数定义。** 定义本身不运行校验、不请求输入。不要复制终端的 `PS ...>` 提示符。等提示符返回后，再单独执行下一代码块中的调用。这样错误会终止整个函数，不会在某条命令报错后继续打印成功。
 
 ```powershell
-$ErrorActionPreference = 'Stop'
-$SshPort = 22
-$SourceCommit = '3b3ef442613d88977e1b5cdcae5b19fc4e8bc673'
-$ExpectedSha256 = 'cd7d54a02630a0d4abf1cb4b19323b367b3eaa5f037761bc95be7508c6f90b03'
-
-$PackageDir = (Read-Host '请输入源码包所在目录；仓库根目录下直接回车使用默认路径').Trim()
-if ([string]::IsNullOrWhiteSpace($PackageDir)) {
-    $PackageDir = Join-Path (Get-Location).Path '.tmp/local/reality-source-package/3b3ef44'
-}
-$PackageDir = (Resolve-Path -LiteralPath $PackageDir -ErrorAction Stop).Path
-$Archive = Join-Path $PackageDir 'source.tar.gz'
-$Checksum = Join-Path $PackageDir 'source.tar.gz.sha256'
-foreach ($PackageFile in @($Archive, $Checksum)) {
-    if (-not (Test-Path -LiteralPath $PackageFile -PathType Leaf)) {
-        throw "缺少现成文件：$PackageFile；请找回指定制品，不要从工作区重打包"
+function Test-RealitySourcePackage {
+    param([string]$PackageDir = (Join-Path (Get-Location).Path '.tmp/local/reality-source-package/3b3ef44'))
+    $ErrorActionPreference = 'Stop'
+    $ExpectedSha256 = 'cd7d54a02630a0d4abf1cb4b19323b367b3eaa5f037761bc95be7508c6f90b03'
+    $PackageDir = (Resolve-Path -LiteralPath $PackageDir -ErrorAction Stop).Path
+    $Archive = Join-Path $PackageDir 'source.tar.gz'
+    $Checksum = Join-Path $PackageDir 'source.tar.gz.sha256'
+    foreach ($File in @($Archive, $Checksum)) {
+        if (-not (Test-Path -LiteralPath $File -PathType Leaf)) {
+            throw "缺少固定制品：$File"
+        }
     }
+    $Actual = (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($Actual -ne $ExpectedSha256) { throw '源码包 SHA256 不符，停止' }
+    $CheckText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($Checksum))
+    if ($CheckText -cne "$ExpectedSha256  source.tar.gz`n") {
+        throw '原始校验文件内容或 LF 换行不符，停止'
+    }
+    Write-Host '固定源码包与原始校验文件检查通过。'
+    Write-Host "待上传：$Archive"
+    Write-Host "待上传：$Checksum"
 }
-$ArchiveHash = (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash.ToLowerInvariant()
-if ($ArchiveHash -ne $ExpectedSha256) { throw '源码包 SHA256 与固定提交制品不符，停止上传' }
-$ChecksumText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($Checksum))
-if ($ChecksumText -cne "$ExpectedSha256  source.tar.gz`n") {
-    throw '校验文件内容或 LF 换行不符，请使用原始校验文件，停止上传'
-}
-Write-Host "固定源码包校验通过：$SourceCommit"
-
-$VpsAddress = [System.Net.IPAddress]::Parse(
-    (Read-Host '请输入 DMIT Los Angeles VPS 的公网 IPv4').Trim()
-)
-if ($VpsAddress.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) {
-    throw '本流程要求 IPv4 地址'
-}
-$VpsIPv4 = $VpsAddress.ToString()
-$SshTarget = "root@$VpsIPv4"
-
-Get-Command ssh.exe, scp.exe -ErrorAction Stop | Out-Null
-
-$RunId = 'lax-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' +
-    [guid]::NewGuid().ToString('N').Substring(0, 8)
-$LocalStage = Join-Path ([System.IO.Path]::GetTempPath()) "reality-$RunId"
-New-Item -ItemType Directory -Path $LocalStage | Out-Null
-
-$InputFile = Join-Path $LocalStage 'vps-ip.txt'
-$RemoteRun = "/root/reality-candidate-runs/$RunId"
-
-$VpsIPv4 | Set-Content -LiteralPath $InputFile -Encoding ascii
-
-# 保存非凭据参数，PowerShell 窗口关闭后仍可恢复下载入口
-[pscustomobject]@{
-    RunId = $RunId
-    VpsIPv4 = $VpsIPv4
-    SshPort = $SshPort
-    RemoteRun = $RemoteRun
-    LocalStage = $LocalStage
-    PackageDir = $PackageDir
-    SourceCommit = $SourceCommit
-    ArchiveSha256 = $ArchiveHash
-} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $LocalStage 'run-info.json') -Encoding utf8
-
-Write-Host "本地文件目录（请记录，失败后也可恢复参数）：$LocalStage"
-Write-Host "本次远端目录：$RemoteRun"
-& ssh.exe -p $SshPort $SshTarget `
-    "umask 077; mkdir -p /root/reality-candidate-runs && mkdir '$RemoteRun'"
-if ($LASTEXITCODE -ne 0) { throw 'SSH 连接或远端目录创建失败' }
-
-& scp.exe -P $SshPort $Archive $Checksum $InputFile "${SshTarget}:${RemoteRun}/"
-if ($LASTEXITCODE -ne 0) { throw '上传失败；不要继续解压' }
-
-Write-Host "本地文件目录：$LocalStage"
-Write-Host '登录后，请复制执行下面这条 cd 命令：'
-Write-Host "cd '$RemoteRun'"
-Write-Host '请记录上述目录，再进入 VPS。'
-& ssh.exe -p $SshPort $SshTarget
 ```
 
-登录后，复制执行刚打印的 `cd '/root/reality-candidate-runs/…'`。不要切到现役 vps-kit 的安装目录。
+在仓库根目录打开的 PowerShell 中，单独执行：
 
-上传的是现成的 `source.tar.gz`、原始 `source.tar.gz.sha256`，以及本次新建的 `vps-ip.txt`；不会上传本地未提交的源码或配置。上传失败时，原有配置不受影响；本次目录可能只包含部分文件。先排查 SSH/上传问题，保留该目录，不继续解压或运行。
+```powershell
+Test-RealitySourcePackage
+```
+
+如果文件已移动到其他目录，改用 `Test-RealitySourcePackage -PackageDir '实际目录完整路径'`，不要输入压缩包本身的路径。只有看到“固定源码包与原始校验文件检查通过”才继续；路径或摘要错误时先停止，不重新打包或重新生成校验文件。
+
+**本手册在源码包生成后更新；包内同名手册仍是旧版本。以本文件为准，不执行包内重新打包或 Windows OpenSSH 上传的旧步骤。**
+
+### 2.2 VPS：通过现有客户端创建独立目录
+
+用已经配置好私钥的客户端登录 DMIT Los Angeles。在 VPS 的 Bash 中先定义函数，再单独调用；失败时返回终端，不主动退出 SSH。
+
+```bash
+prepare_reality_directory() {
+    mkdir -p /root/reality-candidate-runs || return 1
+    WorkDir="$(mktemp -d /root/reality-candidate-runs/lax-client-XXXXXXXX)" || return 1
+    cd -- "$WorkDir" || return 1
+    printf '本次独立目录（请记录完整路径）：%s\n' "$WorkDir"
+}
+```
+
+```bash
+prepare_reality_directory
+```
+
+只调用一次，记下打印出的 `/root/reality-candidate-runs/lax-client-…` 完整路径。文件传输窗口切换目录不会自动改变 SSH 终端的当前目录；本函数已经在终端执行了 `cd`。
+
+### 2.3 上传到新目录并填写 VPS IPv4
+
+在现有客户端的远端文件传输窗口中，进入刚打印的**完整独立目录**，将 `source.tar.gz` 和 `source.tar.gz.sha256` 原样上传到该目录。不要停留在父目录 `/root/reality-candidate-runs`。本步骤不上传本地工作区源码、配置或私钥。
+
+上传结束后，在 VPS 终端检查：
+
+```bash
+pwd -P
+ls -l -- "$WorkDir/source.tar.gz" "$WorkDir/source.tar.gz.sha256"
+```
+
+`pwd` 应为本次 `lax-client-…` 目录，两个文件均存在。任一文件缺失时停止，核对上传路径。
+
+下面命令中的 `填写本机公网IPv4` 必须先替换为这台 DMIT Los Angeles VPS 的实际公网 IPv4。它不交互读取输入，不需要粘贴密码；通过检查后才创建 `vps-ip.txt`，已有相同值时保持原样，已有不同值则停止。
+
+```bash
+python3 -B - "$WorkDir" '填写本机公网IPv4' <<'PY'
+import ipaddress
+import sys
+from pathlib import Path
+
+try:
+    address = ipaddress.IPv4Address(sys.argv[2])
+except ValueError:
+    raise SystemExit("STOP: 请将占位符替换为本机公网 IPv4，不附带端口")
+if not address.is_global or address.is_multicast or address.is_reserved or address.is_loopback:
+    raise SystemExit("STOP: 必须填写本机公网 IPv4")
+work = Path(sys.argv[1]).resolve()
+if work.parent != Path('/root/reality-candidate-runs'):
+    raise SystemExit("STOP: 请先进入本次独立目录并恢复 WorkDir")
+path = work / 'vps-ip.txt'
+value = str(address)
+if path.exists():
+    if path.read_text(encoding='ascii').strip() != value:
+        raise SystemExit("STOP: 已有 vps-ip.txt 与输入不同，不覆盖")
+else:
+    with path.open('x', encoding='ascii') as f:
+        f.write(value + '\n')
+print('VPS_IP_FILE=READY')
+PY
+```
+
+只有看到 `VPS_IP_FILE=READY` 后才继续第 3 节。不依赖先前失败的 PowerShell 变量，也不需要 `run-info.json`。
+
+### 2.4 已经把两个文件上传到父目录时
+
+若文件实际在 `/root/reality-candidate-runs/source.tar.gz` 和同目录的校验文件中，不需要再次上传。先执行第 2.2 节创建独立目录，再执行下面的复制命令，保留父目录中的原文件：
+
+```bash
+copy_reality_uploaded_files() {
+    if [ -z "${WorkDir:-}" ] || [ "$(dirname "$WorkDir")" != /root/reality-candidate-runs ]; then
+        printf 'STOP: 请先完成第 2.2 节。\n'
+        return 1
+    fi
+    if [ -e "$WorkDir/source.tar.gz" ] || [ -e "$WorkDir/source.tar.gz.sha256" ]; then
+        printf 'STOP: 新目录已有文件，请核对，不覆盖。\n'
+        return 1
+    fi
+    cp -- /root/reality-candidate-runs/source.tar.gz /root/reality-candidate-runs/source.tar.gz.sha256 "$WorkDir/" || return 1
+    cd -- "$WorkDir" || return 1
+    ls -l -- source.tar.gz source.tar.gz.sha256
+}
+```
+
+```bash
+copy_reality_uploaded_files
+```
+
+复制成功后跳过第 2.3 节的上传动作，只执行其中的目录检查和 IPv4 文件准备，再进入第 3 节。若你已按之前的接续命令建立了有效的 `lax-manual-…` 目录，应直接复用它，不再次创建；断线后的变量恢复见第 9.1 节。
+
 
 ## 3. VPS：校验、解压和能力检查
 
@@ -251,7 +295,7 @@ PY
 - 不预设该 VPS 一定属于 AS906，以当前 `vps_network.asns` 为准。
 - 两组可以重叠，不能把两组数量直接相加作为配对总数。
 - “附近”指机构所在地，而非服务器位置；大学网站也可能托管于外地或 CDN。
-- `--domain` 会优先查询 UCLA 域名，但仍须匹配同 ASN 或本轮识别的附近机构才能进入候选组。
+- `--domain` 会优先查询 UCLA 域名，但仍须匹配同 ASN 或本轮识别的附近机构才能进入候选组。2026-12-03 本轮 UCLA 因 `NO_GROUP_MATCH` 未进入批次，不能将“已指定域名”当成“已验证”；补测结果与限制见第 12.3 节。
 - 空组是有效结果，不代表该 ASN 没有网站；本工具不提供 ASN 完整主机清单。
 - 若候选总数为 0，停止验证，先检查 `issues`、`coverage` 和 `not_matched`。
 
@@ -482,6 +526,8 @@ PY
 | 所有 `verification-001.json`、`verification-002.json` 等 | 比较这台 VPS 的 TLS/HTTP 实测、耗时、DNS/ASN 变化、失败和未完成项 | 必需；包括失败、取消或不完整的批次 |
 | 所有 `candidates-batch-001.json`、`candidates-batch-002.json` 等 | 对照每批计划验证的配对，核查漏测或中断 | 建议全部提供，打包时保留 |
 
+单独使用 `reality probe` 补测的 JSON，可直接粘贴到对话，或作为独立附件发送，并注明对应批次、运行位置和时间。不要改名为 `verification-NNN.json`，也不要放进下方打包函数的 `reports` 白名单目录；两种报告的 schema 与采样方式不同。2026-12-03 的 UCLA 补测来自用户粘贴，摘录见第 12.3 节。
+
 没有生成某份报告时，不创建空文件补齐；说明缺失原因，并提供已有文件。损坏或空的报告也保留，它们可能是中断证据。可以提供部分结果进行诊断，但不能把它们当作完整候选比较。
 
 报告中可能包含 VPS 公网 IPv4。若不希望提供，可在下载后的副本中将 JSON 的 `vps_ipv4` 字段值统一替换为 `<VPS_IP>`，再打包；保留 ASN、候选域名/IP、机构信息、时间、错误和测量数据，不全局替换其他 IP。此副本仅供分析，不再用作工具输入。VPS 上的原始报告保持不变。
@@ -492,29 +538,16 @@ PY
 
 先确认第 6 节已结束；发生断线或取消时，按第 9.2 节确认本次进程已停止，再下载。运行中不要打包或下载正在写入的报告，以免拿到不同时间的快照。
 
-在 VPS 中记录本次目录并退出：
+在 VPS 终端打印本次报告路径：
 
 ```bash
 printf '本次工作目录：%s\n' "$WorkDir"
-printf '报告目录：%s/reports\n' "$WorkDir"
-exit
+printf '需要下载的目录：%s/reports\n' "$WorkDir"
 ```
 
-回到第一步保留的 PowerShell 窗口：
+使用同一个已配置私钥的客户端，在文件传输窗口进入打印的本次目录，将其中的整个 `reports` 文件夹下载到 Windows 的一个**新建空目录**，例如自行选择 `reality-results-本次编号`。下载后应形成“本地父目录 / reports / JSON 文件”的结构。不要混合不同轮次的同名报告，也不要使用之前失败的 Windows `scp.exe` 命令。
 
-```powershell
-$DownloadId = 'download-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' +
-    [guid]::NewGuid().ToString('N').Substring(0, 8)
-$DownloadDir = Join-Path $LocalStage $DownloadId
-New-Item -ItemType Directory -Path $DownloadDir -ErrorAction Stop | Out-Null
-
-& scp.exe -P $SshPort -r "${SshTarget}:${RemoteRun}/reports" $DownloadDir
-if ($LASTEXITCODE -ne 0) {
-    throw '报告下载失败；VPS 上的原报告仍保留'
-}
-Write-Host '报告已下载到：'
-Write-Host (Join-Path $DownloadDir 'reports')
-```
+下载失败时保留远端原件和本地部分副本，排查客户端错误后另选新建空目录重新下载。无需退出 SSH 会话；目录和客户端登录状态各自独立。
 
 目录结构：
 
@@ -528,34 +561,45 @@ reports/
 
 ### 8.3 在 Windows 打包下载的报告
 
-继续在同一 PowerShell 窗口执行。若需要隐藏 VPS IP，先按第 8.1 节处理下载副本，再执行本段。使用 Windows 自带的 `Compress-Archive`，无需在 VPS 安装压缩工具，也不重新打包源码。
+在任意 PowerShell 窗口先定义下面的压缩函数，再单独调用。若需要隐藏 VPS IP，先按第 8.1 节处理下载副本。使用 Windows 自带的 `Compress-Archive`，不依赖原上传窗口、旧变量或 Windows SSH，也不重新打包源码。
 
 ```powershell
-$ReportDir = Join-Path $DownloadDir 'reports'
-if (-not (Test-Path -LiteralPath $ReportDir -PathType Container)) {
-    throw '未找到下载的 reports 目录，请先完成第 8.2 节'
-}
-
-# 列出将分享的文件；只允许本工具生成的报告文件名，拒绝混入其他文件
-$ReportFiles = @(Get-ChildItem -LiteralPath $ReportDir -Force)
-if ($ReportFiles.Count -eq 0) { throw 'reports 目录为空，没有可打包的报告' }
-foreach ($ReportFile in $ReportFiles) {
-    if ($ReportFile.PSIsContainer -or
-        ($ReportFile.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -or
-        $ReportFile.Name -notmatch '^(candidates-lax|candidates-batch-[0-9]{3}|verification-[0-9]{3})\.json$') {
-        throw "发现非预期文件或目录：$($ReportFile.Name)；请先核对，不自动删除"
+function New-RealityReportZip {
+    param([Parameter(Mandatory)][string]$DownloadDir)
+    $ErrorActionPreference = 'Stop'
+    $DownloadDir = (Resolve-Path -LiteralPath $DownloadDir -ErrorAction Stop).Path
+    $ReportDir = Join-Path $DownloadDir 'reports'
+    if (-not (Test-Path -LiteralPath $ReportDir -PathType Container)) {
+        throw '未找到下载的 reports 目录，请先完成第 8.2 节'
     }
-}
-$ReportFiles | Select-Object Name, Length
 
-$ReportZip = Join-Path $DownloadDir 'reality-results.zip'
-if (Test-Path -LiteralPath $ReportZip) {
-    throw '结果压缩包已存在；请保留旧包，勿直接覆盖'
+    # 列出将分享的文件；只允许本工具生成的报告文件名，拒绝混入其他文件
+    $ReportFiles = @(Get-ChildItem -LiteralPath $ReportDir -Force)
+    if ($ReportFiles.Count -eq 0) { throw 'reports 目录为空，没有可打包的报告' }
+    foreach ($ReportFile in $ReportFiles) {
+        if ($ReportFile.PSIsContainer -or
+            ($ReportFile.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -or
+            $ReportFile.Name -notmatch '^(candidates-lax|candidates-batch-[0-9]{3}|verification-[0-9]{3})\.json$') {
+            throw "发现非预期文件或目录：$($ReportFile.Name)；请先核对，不自动删除"
+        }
+    }
+    $ReportFiles | Select-Object Name, Length
+
+    $ReportZip = Join-Path $DownloadDir 'reality-results.zip'
+    if (Test-Path -LiteralPath $ReportZip) {
+        throw '结果压缩包已存在；请保留旧包，勿直接覆盖'
+    }
+    Compress-Archive -LiteralPath $ReportDir -DestinationPath $ReportZip `
+        -CompressionLevel Optimal -ErrorAction Stop
+    Write-Host '请在当前对话中上传这个结果压缩包：'
+    Write-Host $ReportZip
 }
-Compress-Archive -LiteralPath $ReportDir -DestinationPath $ReportZip `
-    -CompressionLevel Optimal -ErrorAction Stop
-Write-Host '请在当前对话中上传这个结果压缩包：'
-Write-Host $ReportZip
+```
+
+定义完成后，**先把下面路径替换为包含 `reports` 文件夹的本地父目录完整路径**，再单独执行。不要填写 `reports` 文件夹自身或 VPS 路径：
+
+```powershell
+New-RealityReportZip -DownloadDir '替换为本地下载父目录的完整路径'
 ```
 
 这是结果压缩包，名称为 `reality-results.zip`，与固定源码包 `source.tar.gz` 无关。命令不会自动向对话、邮箱或其他服务发送文件；请手动附加 ZIP。文件名检查只能防止误放其他文件，不能证明 JSON 内不含个人信息。
@@ -577,23 +621,18 @@ Write-Host $ReportZip
 
 实际使用反馈会与工具检测证据分别记录，不将用户反馈写成工具已独立复现的结果。报告内没有 UCLA 配对时也先发送已有完整报告，不手动添加或改写一个“通过”的基准结果；补测按第 11 节的规则处理。
 
-保留原报告、固定源码包、原始 SHA256 文件及 `run-info.json`，便于确认当时使用的提交和结果。本流程没有修改服务配置，无需恢复或重启现有服务；也不执行目录删除。
+保留原报告、固定源码包、原始 SHA256 文件及本次目录记录，便于确认当时使用的提交和结果。本流程没有修改服务配置，无需恢复或重启现有服务；也不执行目录删除。
 
 ## 9. 断线、窗口关闭与再次运行
 
 ### 9.1 只恢复会话，不重复上传或解压
 
-如果 PowerShell 窗口已关闭，使用第一步记录的本地临时目录，读取其中的 `run-info.json`。下面只需在提示处输入该 JSON 文件的实际完整路径：
+重新使用现有客户端连接 VPS，不需要恢复 PowerShell 上传变量，也不依赖此前未成功生成的 `run-info.json`。在 VPS 终端执行 `cd '本次独立目录完整路径'`，将路径替换为之前记录的 `lax-client-…` 或 `lax-manual-…` 目录；不能停在父目录。
 
-```powershell
-$RunInfoPath = Read-Host '请输入本次 run-info.json 的完整路径'
-$RunInfo = Get-Content -LiteralPath $RunInfoPath -Raw | ConvertFrom-Json
-$LocalStage = $RunInfo.LocalStage
-$RemoteRun = $RunInfo.RemoteRun
-$SshPort = [int]$RunInfo.SshPort
-$SshTarget = 'root@' + $RunInfo.VpsIPv4
-Write-Host "登录后执行：cd '$RemoteRun'"
-& ssh.exe -p $SshPort $SshTarget
+忘记目录时可只读列出报告位置，再根据自己的运行记录选择对应目录，不自动选择“最新”目录：
+
+```bash
+find /root/reality-candidate-runs -maxdepth 3 -type f -name candidates-lax.json -print
 ```
 
 进入已记录的本次目录后，恢复 Bash 变量和源码工作目录：
@@ -615,9 +654,9 @@ cd "$WorkDir/source" || exit 1
 | 第 3 节完成，但尚未发现候选 | 恢复目录后执行第 3 节能力检查代码块，再执行第 4 节 |
 | 发现已结束，尚未开始验证 | 第 5 节确认报告有效且有候选，再执行第 6 节；无效/不完整报告按新编号重跑 |
 | 已开始分批验证 | 先执行第 9.2 节，再查看第 7 节；不直接重跑第 6 节 |
-| 只需下载已有报告 | 确认进程已结束，恢复 PowerShell 变量后执行第 8.2 节下载代码，再按第 8.3 节打包；无需重复验证 |
+| 只需下载已有报告 | 确认进程已结束，使用现有客户端按第 8.2 节下载，再按第 8.3 节打包；无需重复验证 |
 
-每次下载都会新建独立目录；下载失败的部分副本保留，再次执行下载代码也不会混合旧文件。若使用专用 SSH 私钥，恢复连接与下载同样使用第 1 节所述的现有 `-i` 参数。
+每次下载都手动选用新建空目录；保留下载失败的部分副本，不混合新旧文件。连接和下载均沿用现有客户端的私钥设置。
 
 ### 9.2 验证被中断或报告不完整
 
@@ -676,3 +715,161 @@ ps -ww -eo pid,etime,args | grep -F -- "$WorkDir" | grep -v '[g]rep'
 结果分析应交付：按两组展示的配对对比表、UCLA 基准结论、推荐主用与备用及理由、暂不采用的候选与原因，以及必要的定向补测项。依据不足时允许结论为“保持现状”或“暂不能判断”。
 
 本流程只产生候选评估建议。任何修改 3X-UI Target、Server Names、客户端 SNI 或执行配置切换，都不属于发送报告或评估结果的默认动作。
+
+## 12. 2026-12-03 DMIT Los Angeles 实测记录与推荐
+
+后续策略修订：机构类型不再获得默认优先权，合格候选以同 ASN 优先。第 12 节保留原始实测与当时建议；最新策略和跨 VPS 新命令见 [REALITY Target 选择策略](reality-target-strategy.md)。旧固定包不包含新命令，原包与 SHA256 保持不变。
+
+**本轮结论：保留 `www.ipam.ucla.edu` 作为现有主用；将 `marklib.com` 列为第一备用候选，`www.alu.edu` 列为进一步备用储备。** 这是基于短时 TLS/HTTP 证据形成的建议，不代表已切换配置或新备用已经通过实际 REALITY 验收。其他候选暂未呈现足以支持替换 UCLA 主用的证据。
+
+### 12.1 证据来源、运行环境与完整性
+
+结果来自用户确认在 DMIT Los Angeles VPS 上执行后提供的三份 JSON，及随后粘贴的 UCLA `reality probe` 输出。分析时已重新读取三份文件、核对批次配对集合与采样统计；没有把 Windows 本机或其他 VPS 的历史测量计入本轮。
+
+| 证据 | 时间（UTC+8，2026-12-03） | 用途 |
+|---|---|---|
+| `candidates-lax.json` | 创建于 14:50:30.822 | 有限发现、AS906 归属与机构来源 |
+| `candidates-batch-001.json` | 同一发现输入，唯一批次 | 34 个计划配对，与完整发现列表一致 |
+| `verification-001.json` | 14:53:57.709—14:54:26.308 | 34 个配对，每个 3 次 TLS 采样，满足条件后 HEAD |
+| 对话中粘贴的 UCLA `reality probe` JSON | 15:15:03.302—15:15:03.318 | 单个 IPv4 的一次 TLS 基线补测；没有独立原始附件 |
+
+运行报告环境为 Linux、CPython 3.13.5、OpenSSL 3.5.9（29 Sep 2026）；未提供本轮 `/etc/os-release`，不据此推定具体发行版。输入 VPS 的网络查询结果为 AS906。`CURRENT_OS_ROUTE` 表示使用当时系统路由；工具的 `EXECUTING_HOST_NOT_ATTESTED_AS_VPS` 不自动证明执行主机身份，DMIT Los Angeles 运行位置来自用户确认，也未独立证明无 WARP、透明代理或特殊路由。
+
+三份文件的配对 ID 无重复、无漏项，34 个验证结果均为 `completed=true`，`pending_candidates=0`、`candidates_omitted=0`，验证报告 `issues=[]`。发现阶段为 `DISCOVERY_PARTIAL`，验证阶段为 `VERIFICATION_COMPLETE`；前者的来源限制不等于后者执行中断。
+
+| 分组 | 域名数 | 配对数 | `CANDIDATE_PASS` | `REVIEW_REQUIRED` | `BASELINE_FAIL` |
+|---|---:|---:|---:|---:|---:|
+| 同 ASN | 4 | 4 | 3 | 1 | 0 |
+| 附近机构 | 18 | 30 | 9 | 17 | 4 |
+| 本轮合计（两组无重叠） | 22 | 34 | 12 | 18 | 4 |
+
+30 个配对各通过 3 次 TLS 基线，共 90 次通过；4 个配对各失败 3 次，共 12 次失败。共尝试 132 次目标连接：102 次 TLS 采样和 30 次 HEAD。完整性通过只表示计划执行完毕，不表示全部候选可用。
+
+本轮发现覆盖有限：448 个可选域名中选择 40 个、其余 408 个未查询；公共镜像目录提供 345 个域名线索。ROR 在查询矩形内的 education 记录读取 60/190、facility 读取 60/90，均存在分页截断；这些数不是半径内全部合格候选数。最终机构组全部来自 education，没有 facility 候选进入验证，因此不能声称已经全面比较当地研究设施。`piedmontuniversity.ac` 和 `www.northropuniv.org` 记录为 `DNS_NO_A_RECORDS`。机构距离不是网站服务器距离，本轮也不是洛杉矶或 AS906 网站的完整排名。
+
+原始附件内容校验值如下，用于识别本次证据；它们与第 2 节源码包 SHA256 无关。原始文件在用户本地保留，本仓库不复制完整报告或 VPS 地址。
+
+| 报告 | SHA256 |
+|---|---|
+| `candidates-lax.json` | `22193e353bed53d8737a131422111d1ed4419c22e78ca685e207afb22bd66c05` |
+| `candidates-batch-001.json` | `9307c61e4a242b7ce245f77a5e85322c6c979b47cd8fd68106d75d374171b2ef` |
+| `verification-001.json` | `175f2b48bbc757b526b9e80b171d41c2c7c78f95e8f487e6cf934e2b59609672` |
+
+### 12.2 同 ASN 与附近机构的完整配对结果
+
+下表耗时单位为 ms，数值为每个配对 3 次 TCP＋TLS 的中位数和最大值，保留三位小数。`通过`、`复核`、`失败` 分别对应上述三种结果状态。CF、代理分别表示 `CLOUDFLARE_HEADER_HINT`、`PROXY_HEADER_HINT`；只是响应头线索，不是完整网络拓扑证明。“无提示头”也不证明没有 CDN。所有跳转均未跟随。
+
+**同 ASN（AS906）**
+
+| SNI | 已测 IPv4 | TLS 通过 | 中位 / 最大耗时 | HEAD 与线索 | 结果 |
+|---|---|---:|---:|---|---|
+| `marklib.com` | `179.253.234.110` | 3/3 | 2.516 / 3.235 | 200；无提示头 | 通过 |
+| `un-bug.com` | `64.186.234.150` | 3/3 | 3.150 / 3.683 | 200；CF、代理头 | 复核 |
+| `aicloudcloud.com` | `64.186.228.13` | 3/3 | 3.444 / 3.939 | 200；无提示头 | 通过 |
+| `isaacsourcing.com` | `154.26.183.21` | 3/3 | 4.151 / 4.175 | 200；无提示头 | 通过 |
+
+`marklib.com` 在本轮同 ASN 候选中通过且中位耗时最低；`aicloudcloud.com`、`isaacsourcing.com` 也通过，可作后续同 ASN 储备。`un-bug.com` 虽然 TLS 3/3、HEAD 200 且耗时低，但同时存在 CF 与代理头线索，故暂不优先。AS906 关系不能单独证明“无代理”或“伪装更好”。
+
+**附近机构（按具体配对列出）**
+
+| SNI | 已测 IPv4 | ASN | TLS 通过 | 中位 / 最大耗时 | HEAD 与线索 | 结果 |
+|---|---|---|---:|---:|---|---|
+| `achieve.lausd.net` | `204.108.65.12` | AS30193 | 0/3 | — | 未测 | 失败 |
+| `centerforcommunitycolleges.org` | `185.230.63.107` | AS58182 | 3/3 | 59.231 / 60.752 | 301 → `www.centerforcommunitycolleges.org`；无提示头 | 复核 |
+| `centerforcommunitycolleges.org` | `185.230.63.171` | AS58182 | 3/3 | 63.892 / 67.163 | 301 → `www.centerforcommunitycolleges.org`；无提示头 | 复核 |
+| `centerforcommunitycolleges.org` | `185.230.63.186` | AS58182 | 3/3 | 60.084 / 68.899 | 301 → `www.centerforcommunitycolleges.org`；无提示头 | 复核 |
+| `pasadena.edu` | `32.184.119.172` | AS16509 | 3/3 | 61.696 / 63.310 | 200；无提示头 | 通过 |
+| `pasadena.edu` | `35.167.148.111` | AS16509 | 3/3 | 62.210 / 65.116 | 200；无提示头 | 通过 |
+| `uwla.edu` | `35.245.59.22` | AS396982 | 0/3 | — | 未测 | 失败 |
+| `westcoastuniversity.edu` | `104.18.28.128` | AS13335 | 3/3 | 12.615 / 13.230 | 200；CF、代理头 | 复核 |
+| `westcoastuniversity.edu` | `104.18.29.128` | AS13335 | 3/3 | 10.497 / 16.454 | 200；CF、代理头 | 复核 |
+| `woodbury.edu` | `141.193.213.20` | AS209242 | 3/3 | 7.444 / 10.310 | 200；CF头 | 复核 |
+| `woodbury.edu` | `141.193.213.21` | AS209242 | 3/3 | 7.027 / 7.778 | 200；CF头 | 复核 |
+| `www.aju.edu` | `162.159.134.42` | AS13335 | 3/3 | 8.737 / 13.988 | 301 → `aju.edu`；CF头 | 复核 |
+| `www.alu.edu` | `63.250.43.128` | AS22612 | 3/3 | 47.743 / 48.830 | 200；无提示头 | 通过 |
+| `www.alu.edu` | `63.250.43.129` | AS22612 | 3/3 | 48.685 / 50.881 | 200；无提示头 | 通过 |
+| `www.antioch.edu` | `141.193.213.20` | AS209242 | 3/3 | 8.929 / 10.379 | 200；CF头 | 复核 |
+| `www.antioch.edu` | `141.193.213.21` | AS209242 | 3/3 | 9.781 / 22.786 | 200；CF头 | 复核 |
+| `www.awuedu.org` | `104.21.22.116` | AS13335 | 3/3 | 9.037 / 9.679 | 301 → `ahci.org`；CF头 | 复核 |
+| `www.awuedu.org` | `172.67.204.145` | AS13335 | 3/3 | 12.159 / 12.729 | 301 → `ahci.org`；CF头 | 复核 |
+| `www.dula.edu` | `160.153.0.140` | AS209242 | 3/3 | 8.794 / 9.513 | 301 → `dula.edu`；CF头 | 复核 |
+| `www.educationcoordinatingcouncil.org` | `213.109.149.17` | AS7393 | 3/3 | 105.545 / 105.742 | 301 → `educationcoordinatingcouncil.org`；无提示头 | 复核 |
+| `www.elac.edu` | `150.171.109.148` | AS8075 | 0/3 | — | 未测 | 失败 |
+| `www.glendale.edu` | `3.209.26.193` | AS14618 | 3/3 | 119.588 / 119.822 | 200；无提示头 | 通过 |
+| `www.glendale.edu` | `34.236.193.193` | AS14618 | 3/3 | 120.386 / 122.640 | 200；无提示头 | 通过 |
+| `www.glendale.edu` | `52.73.2.219` | AS14618 | 3/3 | 124.481 / 124.725 | 200；无提示头 | 通过 |
+| `www.lasc.edu` | `150.171.109.148` | AS8075 | 0/3 | — | 未测 | 失败 |
+| `www.msmu.edu` | `52.10.235.105` | AS16509 | 3/3 | 61.715 / 61.985 | 200；无提示头 | 通过 |
+| `www.msmu.edu` | `54.185.178.53` | AS16509 | 3/3 | 63.760 / 64.175 | 200；无提示头 | 通过 |
+| `www.pacificoaks.edu` | `104.18.147.58` | AS13335 | 3/3 | 8.938 / 10.489 | 200；CF头 | 复核 |
+| `www.pacificoaks.edu` | `104.18.148.58` | AS13335 | 3/3 | 8.543 / 16.507 | 200；CF头 | 复核 |
+| `www.prs.org` | `199.34.228.159` | AS27647 | 3/3 | 7.810 / 8.513 | 200；CF头 | 复核 |
+
+- `www.alu.edu`（Abraham Lincoln University）的两个已测地址均通过，约 48 ms；是本轮无 HTTP 复核项的机构候选中耗时较低的一组。`pasadena.edu`（Pasadena City College）、`www.msmu.edu`（Mount Saint Mary's University）约 62 ms，`www.glendale.edu` 约 120 ms，没有显示比 UCLA 更值得优先采用的耗时优势。
+- CF 或代理头、301 跳转需要人工解释，不能一律判为不兼容。当前已有通过且无这些复核项的候选，故先不把复核组作为优先备用。
+- `www.antioch.edu` 与 `woodbury.edu` 共用本轮已测的 `141.193.213.20`、`141.193.213.21`，不能仅因域名不同就当作独立主备。`www.lasc.edu` 与 `www.elac.edu` 也共用已测地址。
+- `www.lasc.edu`、`www.elac.edu`、`achieve.lausd.net`、`uwla.edu` 各 3 次均为 `TLS_HANDSHAKE_FAILED`，HTTP 未测，暂不采用。该错误不能单独确定是目标完全不支持 TLS 1.3，还是密码套件、密钥交换或路径问题；没有选用需求时不必继续扩大诊断。
+
+### 12.3 UCLA 基准遗漏原因与补测结果
+
+原始发现报告已解析 `www.ipam.ucla.edu` → `128.97.46.8`，但将其放入 `not_matched`，原因是 `NO_GROUP_MATCH`。固定包中 `--domain` 只提高发现优先级，不绕过“同 ASN / 已识别附近机构”的分组条件；因此它没有进入 34 个配对的批次。这是当前工具的发现覆盖限制，不是用户漏执行，也不是该域名 TLS 不兼容。没有为补齐基准而修改原始发现/验证报告或伪造分组。
+
+用户随后在同一 DMIT Los Angeles VPS 执行了单目标 `reality probe`，返回如下证据：
+
+| 字段 | UCLA 补测结果 |
+|---|---|
+| Schema / 完成状态 | `vps-kit.reality-probe/v1` / `PROBE_COMPLETE` |
+| SNI / Target 域名 | `www.ipam.ucla.edu` |
+| 实际连接 | `128.97.46.8:443` |
+| TLS 基线 | `BASELINE_PASS` / `BASELINE_MATCH` |
+| TLS / ALPN | `TLSv1.3` / `h2` |
+| 密钥交换检查 | `X25519_ONLY_FULL_HANDSHAKE` |
+| 证书 | `certificate_verified=true`，包括可信链与名称校验 |
+| 证书到期时间 | `2027-04-06 23:59:59 GMT`；是本次证书快照，不代表固定不变 |
+| TCP / TLS | `1.130 ms` / `5.407 ms` |
+| TCP＋TLS | **`6.537 ms`** |
+| 采样与完整性 | 1 个输入、1 个完成结果、1 次连接，待完成 0，无自动重试 |
+| HTTP / REALITY | 均为 `NOT_TESTED` |
+| 写入声明 | `script_writes=0` |
+
+这次补测支持“UCLA 从该 VPS 当时可达，并通过本工具 TLS 基线”。它没有 HTTP 状态、跳转或响应头证据，没有证明完整 HTTP/2 请求成功、长期稳定、后量子握手兼容或实际 REALITY 业务成功。
+
+补测比候选批次晚约 21 分钟，且只有 1 次采样；不能与其他候选的 3 次中位数作严格稳定性排名。`6.537 - 2.516 = 4.021 ms` 只是该单次 UCLA 值与 marklib 批次中位数的差，不能推断更换目标会改善代理吞吐或网页访问速度。
+
+当时使用的补测命令如下，留作复现入口；已经收到有效结果，不需要仅为重复确认再次执行。它只做 TLS 探测，不执行 HEAD，也不会生成 `verification` 格式的三次采样报告。在独立运行目录的 `source` 下执行：
+
+```bash
+python3 -B bin/vps-kit reality probe --target 'www.ipam.ucla.edu:443' --sni 'www.ipam.ucla.edu' --timeout 5
+```
+
+该入口根据当时系统 DNS 探测地址，不是永久锁定 `128.97.46.8`；本次输出只覆盖一个 IPv4，不构成未来全部 A/AAAA 地址的通过证明。域名应写作 `www.ipam.ucla.edu`，不要在命令中加入反斜杠。用户聊天中的 `www\.ipam.ucla.edu` 按文本转义理解，不据此否定已成功的实测或要求重测。
+
+### 12.4 更新后的主用、备用建议与理由
+
+| 优先级 | 目标 | 已有支持证据 | 建议与限制 |
+|---|---|---|---|
+| 保留现有主用 | `www.ipam.ucla.edu` | 同 VPS 单次 TLS 基线通过，6.537 ms；UCLA IPAM 机构背景 | 目前没有充分收益证据支持替换；仍欠本轮 HTTP、多时段与实际业务验收，不能称长期最优 |
+| 第一备用候选 | `marklib.com` | AS906；TLS 3/3；HEAD 200 无提示头；中位 2.516 ms、最大 3.235 ms | 优先进入定向复测与后续 REALITY 验收；不是已部署或已验收的备用 |
+| 进一步备用储备 | `www.alu.edu` | AS22612；两个地址各 TLS 3/3、HEAD 200 无提示头；有大学背景 | 约 48 ms，高于 UCLA 本次值；可作为不同于 marklib 网络归属的储备，故障独立性仍未充分证明 |
+| 其他同 ASN 储备 | `aicloudcloud.com`、`isaacsourcing.com` | TLS 3/3、HEAD 200，无提示头；中位分别 3.444 / 4.151 ms | 本轮没有比 marklib 更明确的优势；同 AS906 不代表互相独立 |
+
+[UCLA IPAM 官网](https://www.ipam.ucla.edu/)提供研究机构背景，[ALU 官网](https://www.alu.edu/)提供大学身份信息；[marklib 官网](https://marklib.com/)介绍的是阅读、书签与检索服务，不是大学或研究机构。机构背景可作为运营持续性的参考，但上述官网不能证明从该 VPS 的可用率；marklib 的长期维护与稳定性也尚未由本次短测建立。
+
+[REALITY 上游说明](https://github.com/XTLS/REALITY/blob/main/README.en.md)给出的 TLS 1.3、H2、跳转行为及网络距离等筛选线索，不能转换成“同 ASN 必然更安全”的保证。本工具的 `TLS1.3_X25519_H2_TRUSTED_SAN` 是候选基线，不等于满足所有版本的 REALITY/客户端要求；实际内核与客户端组合仍要另行验收。
+
+**推荐强度为候选阶段、中等置信度。** UCLA 保留主用的理由是现有证据不足以支持替换，而非已经证明其长期最优；marklib 的低耗时是支持安排小范围备用试验的理由，还不足以抵消机构背景、长期运行证据与实际兼容性方面的缺口。初轮在 UCLA 未补测时提出的“marklib 可优先进入主用候选比较”仅为待比较顺序，以本节更新后的建议为准。
+
+### 12.5 必要补测、结果交付与停止边界
+
+已完成的 34 配对批次与 UCLA 单次 TLS 结果继续保留，不需要重新上传源码、重新发现全量候选或重跑全部批次。下一步按影响推荐的证据缺口推进：
+
+| 顺序 | 补测对象 | 需要补齐的证据 | 当前状态 |
+|---|---|---|---|
+| 1 | UCLA 当前 DNS 对应地址 | 在该 VPS 固定目标 IP、保留正确 SNI/Host，检查 HEAD 状态、Location 与代理/CDN 头；初次不自动跟跳转；若 HEAD 405，再按需以有限 GET 区分方法限制 | 尚未执行；现有 `probe` 输出不能替代 HTTP 检查 |
+| 2 | UCLA 与 marklib | 另选时段，每个当时有效地址各 3 次，保留失败；比较 TCP＋TLS 中位数、最大值及 DNS/ASN 变化，使用相同 VPS 与可比路由条件 | 尚未执行；先做一轮定向复测，异常或结论仍不清楚时再增加时段，不扩成全量测试 |
+| 3 | ALU（准备实际保留第二备用时） | 复核当前两个已测地址及新增地址、TLS/HTTP 与短时波动 | 按需，非当前主用保留的前置条件 |
+| 4 | 准备采用的备用 | 核对实际 Xray/客户端版本与握手能力，另行安排新的 REALITY 连接、真实业务访问、断开重连及必要的持续使用观察 | 未验收；先取得相应试验/切换授权，不能通过本手册自动修改现有入站 |
+
+后续原始输出应注明域名、实际 IP、端口、SNI、测试时间、运行主机和路由条件，保留失败与 HTTP 跳转/提示头。三份批次报告仍按第 8 节交付；单目标补测按第 8.1 节作为独立附件或对话粘贴提交，不能混进批次报告冒充同一次执行。若尚未进行 HTTP 或实际 REALITY 检查，继续明确标为未测，不用预计结果补齐。
+
+只有复测发现 UCLA 持续失败/超时、确认业务问题，或新候选显示可重复且具有实际意义的优势时，才重新讨论主用替换。若没有这些证据，保持现状是本轮结论。本文记录与评估没有修改现有 vps-kit、3X-UI、Xray、Target、Server Names、客户端 SNI 或订阅配置，也没有完成任何实际切换。

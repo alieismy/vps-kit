@@ -3,7 +3,7 @@
 `vps-kit` 是给 Linux VPS 维护者使用的命令行工具集，目前有两项工具：
 
 1. **`traffic`：3X-UI 流量重置与调度管理。** 按指定账期重置本机面板中一个 VLESS 入站及其客户端计数，提供配置校验、执行记录、暂停恢复、安装升级和已知旧脚本迁移。
-2. **`reality`：REALITY 候选发现与验证。** `discover` 通过公开数据查找同 ASN、附近机构候选；`verify` 在执行主机验证 DNS/ASN、TLS 和 HTTP；原 `probe` 保留指定 Target/SNI 的 TLS 基线探测。
+2. **`reality`：REALITY 候选发现与验证。** 新增 `recommend`，输入 VPS IPv4 与物理位置，自动发现、验证并按技术门槛后的同 ASN 优先策略输出候选；详见 [选择策略与跨 VPS 命令](doc/reality-target-strategy.md)。 `discover` 通过公开数据查找同 ASN、附近机构候选；`verify` 在执行主机验证 DNS/ASN、TLS 和 HTTP；原 `probe` 保留指定 Target/SNI 的 TLS 基线探测。
 
 仓库包含 Python 源码、合成测试、离线打包工具和操作文档。它不安装或升级 3X-UI/Xray，不创建代理节点，也不修改服务商的流量账单；流量重置操作的对象是 **3X-UI 面板计数**。
 

@@ -14,6 +14,8 @@ from .inputs import ProbeError, dns_name
 MAX_RESPONSE = 2 * 1024 * 1024
 MAX_REQUESTS = 256
 MIRRORS = 'https://www.debian.org/mirror/list'
+MIRROR_MASTER = 'https://mirror-master.debian.org/status/Mirrors.masterlist'
+INSTITUTION_TYPES = ('education', 'facility', 'company', 'nonprofit', 'government', 'healthcare')
 
 
 def public_ipv4(value):
@@ -154,7 +156,53 @@ class PublicSources:
             raise ProbeError('MIRROR_DIRECTORY_EMPTY')
         return parser.domains
 
-    def institutions(self, latitude, longitude, radius, pages):
+    def geocode(self, city, country):
+        """只返回明确匹配的城市；同名城市交给调用者选择，不静默取第一条。"""
+        city_name, _, admin = city.partition(',')
+        city_name, admin = city_name.strip(), admin.strip()
+        url = 'https://geocoding-api.open-meteo.com/v1/search?' + urllib.parse.urlencode(
+            {'name': city, 'countryCode': country, 'count': 20, 'language': 'en', 'format': 'json'})
+        data = self.fetch(url)
+        try:
+            rows = data.get('results', [])
+            if not isinstance(rows, list) or len(rows) > 20:
+                raise ValueError()
+            choices = []
+            for row in rows:
+                if row['country_code'] != country or row['name'].casefold() != city_name.casefold():
+                    continue
+                if admin and str(row.get('admin1', '')).casefold() != admin.casefold():
+                    continue
+                lat, lon = coordinates(row['latitude'], row['longitude'])
+                choices.append({'latitude': lat, 'longitude': lon, 'city': row['name'],
+                                'country': country, 'admin1': str(row.get('admin1', ''))[:100],
+                                'source': url, 'accuracy': 'CITY_CENTER_NOT_DATACENTER'})
+            return choices
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise ProbeError('GEOCODING_RESPONSE_INVALID') from None
+
+    def regional_mirrors(self, country=None):
+        """目录位置仅用于发现预算，不能证明 TLS 或网络距离。"""
+        raw = self.fetch(MIRROR_MASTER, text=True)
+        rows = []
+        for block in raw.replace('\r\n', '\n').split('\n\n'):
+            fields = {}
+            for line in block.splitlines():
+                key, sep, value = line.partition(':')
+                if sep:
+                    fields[key] = value.strip()
+            if not fields.get('Archive-http'):
+                continue
+            try:
+                domain = dns_name(fields.get('Site'))
+            except (ProbeError, TypeError):
+                continue
+            rows.append((fields.get('Country', '').split(' ')[0], domain))
+        if not rows:
+            raise ProbeError('MIRROR_DIRECTORY_EMPTY')
+        return list(dict.fromkeys(domain for _, domain in sorted(rows, key=lambda r: r[0] != country)))
+
+    def institutions(self, latitude, longitude, radius, pages, *, kinds=('education', 'facility')):
         # 先按包围框查询，再用球面距离筛选；跨日期变更线时放宽经度，避免漏掉邻区。
         delta = radius / 111.0
         lon_delta = min(180, delta / max(0.001, math.cos(math.radians(latitude))))
@@ -164,7 +212,7 @@ class PublicSources:
         query = (f'locations.geonames_details.lat:[{max(-90, latitude-delta)} TO {min(90, latitude+delta)}] AND '
                  f'locations.geonames_details.lng:[{west} TO {east}]')
         records, coverage = [], []
-        for kind in ('education', 'facility'):
+        for kind in kinds:
             count, total, urls = 0, 0, []
             error_code = None
             for page in range(1, pages + 1):
