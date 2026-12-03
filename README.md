@@ -1,47 +1,68 @@
 # vps-kit
 
-`vps-kit` 是给 Linux VPS 维护者使用的命令行工具集，目前有两项工具：
+English | [简体中文](README.zh-CN.md)
 
-1. **`traffic`：3X-UI 流量重置与调度管理。** 按指定账期重置本机面板中一个 VLESS 入站及其客户端计数，提供配置校验、执行记录、暂停恢复、安装升级和已知旧脚本迁移。
-2. **`reality`：REALITY 候选发现与验证。** 新增 `recommend`，输入 VPS IPv4 与物理位置，自动发现、验证并按技术门槛后的同 ASN 优先策略输出候选；详见 [选择策略与跨 VPS 命令](doc/reality-target-strategy.md)。 `discover` 通过公开数据查找同 ASN、附近机构候选；`verify` 在执行主机验证 DNS/ASN、TLS 和 HTTP；原 `probe` 保留指定 Target/SNI 的 TLS 基线探测。
+[![CI](https://github.com/alieismy/vps-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/alieismy/vps-kit/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-仓库包含 Python 源码、合成测试、离线打包工具和操作文档。它不安装或升级 3X-UI/Xray，不创建代理节点，也不修改服务商的流量账单；流量重置操作的对象是 **3X-UI 面板计数**。
+`vps-kit` is a command-line toolkit for Linux VPS administrators, providing 3X-UI traffic counter resets and scheduling, plus REALITY candidate discovery and verification.
 
-**当前源码：`0.5.0a7` 本地开发候选，未发布；现有下载版本仍为 `0.5.0a6` Alpha。** a7 新增 `traffic preflight → apply → verify` 和固定 N 天账期，复用 P2/P3，三阶段均不清零或自动改额；用法见 [CLI 参考](doc/cli.md#三阶段入口a7-本地候选)。a6 的首次安装与 3.11.0 本机来源 GUID 修复继续保留，仍精确适配 `3.7.0`、`3.10.2`、`3.11.0`；详见 [适配说明](doc/3x-ui-3.11.0-compatibility.md)。本地测试不代表真实面板写入、Linux/systemd 或生产业务验收完成。
+The repository includes Python source, synthetic tests, offline packaging tools, and operating documentation. It does not install or upgrade 3X-UI/Xray, create proxy nodes, or change the provider's traffic billing. Traffic resets affect **3X-UI panel counters**.
 
-## 从哪里开始
+> This README is translated from the [Chinese README](README.zh-CN.md). The documentation under `doc/` is in Chinese.
 
-| 你的目标 | 使用入口 | 会发生什么 |
-|---|---|---|
-| 先了解流量工具 | 下方“离线体验” | 读取仓库合成数据，无网络、无系统修改 |
-| 检查候选 Target/SNI | 下方“使用 REALITY 探针” | 发起 DNS/TCP/TLS 探测，输出 JSON |
-| 为自己的 VPS 准备流量重置 | 下方“配置与部署流程” | 准备真实配置，逐步核验和安装 |
-| 核对第三台 VMRack 的时间 | 下方“VMRack 三台 VPS 需求” | 核对名称、时区、30 天周期及首期边界 |
-| 开发、验证或构建离线包 | 下方“开发与打包” | 本地测试或生成新 ZIP，不发布、不部署 |
-| 查完整参数 | `python -B bin/vps-kit traffic <动作> --help` | 只输出帮助；完整动作索引见 [CLI 参考](doc/cli.md) |
+**Version: source `0.5.0a7` is an unpublished local candidate; the download is `0.5.0a6` Alpha.** See [Project status](#project-status).
 
-## 获取代码与运行条件
+## Features
 
-本版发布 a4/a5 的两项修复；a4/a5 保留为未发布本地候选，原包不覆盖。历史 `0.5.0a3` 包含本机非空 `originNodeGuid` 被拒绝的已知缺陷，不应用于继续该失败场景。
+1. **`traffic`: 3X-UI traffic counter resets and scheduling.** Resets the counters of one local VLESS inbound and its clients at specified billing boundaries, with configuration validation, execution records, pause/resume, installation, upgrades, and migration from known legacy scripts.
+2. **`reality`: REALITY candidate discovery and verification.** The new `recommend` command takes a VPS IPv4 address and physical location, discovers and verifies candidates, then ranks those that meet the technical requirements with a preference for the same ASN (autonomous system number). See [selection policy and commands across VPS hosts](doc/reality-target-strategy.md). `discover` searches public data for candidates in the same ASN or at nearby institutions; `verify` checks DNS/ASN, TLS, and HTTP from the execution host. The original `probe` command remains available for TLS baseline checks of a specified Target/SNI pair.
 
-从 [v0.5.0a6 发布页](https://github.com/alieismy/vps-kit/releases/tag/v0.5.0a6)下载带 manifest 的 [ZIP](https://github.com/alieismy/vps-kit/releases/download/v0.5.0a6/vps-kit-0.5.0a6.zip) 和 [SHA256](https://github.com/alieismy/vps-kit/releases/download/v0.5.0a6/vps-kit-0.5.0a6.zip.sha256)，核对摘要后解压运行。历史 `v0.5.0a2` 附件保持原样，不包含此次 `3.11.0` 适配。GitHub 的 `Source code` 归档与带 manifest 的开发包不同。
-
-运行期 Python 代码仅使用标准库，无需 `pip install`；当前未注册 pip console script。以下命令均在源码根目录执行，Linux 将 `python` 换成 `python3`。
-
-使用 VMISS/VMRack 首次安装手册配套附件时，下载独立的 [v0.5.0a6-support-r1 配套修订](https://github.com/alieismy/vps-kit/releases/tag/v0.5.0a6-support-r1)。它修复外层 tar 权限，内含原字节 a6 程序 ZIP；程序版本未变，已受管部署不因此重装或重复启用。配套标签不作为程序升级版本。
-
-| 用途 | 环境要求 |
+| Capability | Behavior |
 |---|---|
-| 离线配置、日历、合成测试 | Python 3.11+ 和可供 `zoneinfo` 使用的 IANA 时区数据；Windows 也可运行 |
-| REALITY 探针 | 支持 TLS 1.3、ALPN、X25519 和证书信任库的 CPython/OpenSSL 3；官方 CPython 建议 3.11.4+，发行版以实际能力检查为准；无需 OpenSSL CLI |
-| 本机流量管理 | Linux、root、PID 1 为 systemd、systemd 252+、Python 3.11+、curl、tzdata；目标 OS 为 Debian 12/13、Ubuntu 24.04 LTS |
-| 面板 | 官方精确 `3.7.0`、`3.10.2`、`3.11.0`；未知版本、定制后缀及 `3.7.0+traffic.2` 拒绝 |
+| Monthly calendar | Calculates boundaries from a day and time in an IANA timezone, retaining short-month and daylight-saving checks |
+| Fixed 30-day periods | Calculates billing periods every `2592000` seconds from an immutable UTC anchor; wakes daily and resets only at an eligible boundary |
+| Objects and quotas | One managed task per host, one local VLESS inbound, and 1–16 clients; checks IDs/UUIDs, the complete client set, individual quotas, and the shared inbound quota |
+| Recovery policies | `stop` requires the enabled state to satisfy the contract; `quota-recovery` permits recovery only when the object's own finite quota is exhausted and the required conditions hold; `hold` keeps it disabled without resetting |
+| Duplicate prevention | Persists intent before writes and sends at most one request per step in an authorized period; uncertain results block further execution and cannot be retried automatically |
+| Lifecycle | Configuration plans, pause/resume, audits, whole-package upgrades, credential rotation, and file rollback |
+| Legacy takeover | Accepts only reviewed VMISS r2 and VMRack 35/49 sources; forward takeover from legacy sources remains limited to official `3.7.0` |
 
-Linux 通常由系统 `tzdata` 提供时区数据；Windows 开发环境需预先准备相应数据。缺失或名称无效会返回 `TIMEZONE_DATA_OR_NAME`，工具不会自行安装依赖。探针能力要求见 [CLI](doc/cli.md#reality-候选探针)。
+## Scope
 
-## 使用 traffic
+| Use | Requirements |
+|---|---|
+| Offline configuration, calendars, and synthetic tests | Python 3.11+ and IANA timezone data accessible to `zoneinfo`; also runs on Windows |
+| REALITY probe | CPython/OpenSSL 3 with TLS 1.3, ALPN, X25519, and a certificate trust store; official CPython 3.11.4+ is recommended, while distribution builds are judged by actual capability checks; no OpenSSL CLI required |
+| Local traffic management | Linux, root, systemd as PID 1, systemd 252+, Python 3.11+, curl, and tzdata; target operating systems are Debian 12/13 and Ubuntu 24.04 LTS |
+| Panel | Exact official versions `3.7.0`, `3.10.2`, and `3.11.0`; unknown versions, custom suffixes, and `3.7.0+traffic.2` are rejected |
 
-### 离线体验
+On Linux, system `tzdata` normally provides timezone data. Prepare suitable data in advance for Windows development environments. Missing data or an invalid name returns `TIMEZONE_DATA_OR_NAME`; the tool does not install dependencies itself. See the [CLI reference](doc/cli.md#reality-候选探针) for probe capability requirements.
+
+## Installation
+
+The a6 release includes the two fixes developed in a4/a5. a4/a5 remain unpublished local candidates, and their original packages are not overwritten. The historical `0.5.0a3` package has a known defect that rejects a non-empty local `originNodeGuid`; do not use it to continue that failed scenario.
+
+Download the manifest-bearing [ZIP](https://github.com/alieismy/vps-kit/releases/download/v0.5.0a6/vps-kit-0.5.0a6.zip) and [SHA256 file](https://github.com/alieismy/vps-kit/releases/download/v0.5.0a6/vps-kit-0.5.0a6.zip.sha256) from the [v0.5.0a6 release](https://github.com/alieismy/vps-kit/releases/tag/v0.5.0a6), verify the digest, then extract and run. Historical `v0.5.0a2` assets are unchanged and do not include the 3.11.0 adaptation. GitHub's `Source code` archives differ from the development package containing a manifest.
+
+The Python runtime code uses only the standard library; no `pip install` is needed, and no pip console script is registered. Run the following commands from the source root. On Linux, replace `python` with `python3`.
+
+When using the companion assets for the VMISS/VMRack first-installation manuals, download the separate [v0.5.0a6-support-r1 companion revision](https://github.com/alieismy/vps-kit/releases/tag/v0.5.0a6-support-r1). It fixes the outer tar permissions and contains the byte-for-byte original a6 program ZIP. The program version is unchanged; managed deployments do not need reinstallation or repeated activation for this revision. Companion tags are not program upgrade versions.
+
+## Usage
+
+The a7 local candidate also provides controlled advancement of a monthly billing time through `traffic advance-plan → prepare → apply`, preserving task identity, current traffic counters, and history. `prepare` pauses scheduling; `apply` leaves it paused, and resumption requires an explicit `resume`. For VMISS Basic (a6 → a7), Core (a5 → a7), and moving the monthly boundary to midnight on the 22nd in Toronto, see the local, unpublished controlled advancement guide (`doc/schedule-advance.md`). Ordinary plans still prohibit advancement. The guide records operator-reported upgrades, schedule changes, resumption, and read-only checks as of 2026-11-07; those historical records do not establish current host state or acceptance of natural resets and provider billing alignment.
+
+| Goal | Entry point | What happens |
+|---|---|---|
+| Try the traffic tool | [traffic: offline walkthrough](#traffic-offline-walkthrough) | Reads synthetic repository data, with no network access or system changes |
+| Check a candidate Target/SNI pair | [REALITY: candidate discovery and probing](#reality-candidate-discovery-and-probing) | Performs DNS/TCP/TLS probes and outputs JSON |
+| Prepare traffic resets for your VPS | [traffic: configuration and deployment](#traffic-configuration-and-deployment) | Prepares a real configuration for staged verification and installation |
+| Check the third VMRack host's schedule | [Three VMRack VPS hosts](#three-vmrack-vps-hosts) | Checks the name, timezone, 30-day period, and first boundary |
+| Develop, validate, or build an offline package | [Development and packaging](#development-and-packaging) | Runs local tests or creates a new ZIP; does not publish or deploy |
+| Look up all options | `python -B bin/vps-kit traffic <action> --help` | Prints help only; see the [CLI reference](doc/cli.md) for the complete action index |
+
+### traffic: offline walkthrough
 
 ```powershell
 python -B bin/vps-kit --version
@@ -53,67 +74,37 @@ python -B bin/vps-kit traffic calendar --config doc/fixtures/3.11.0/config.json
 python -B bin/vps-kit traffic units --config doc/fixtures/3.11.0/config.json
 ```
 
-这些命令不读真实凭据、不发送 HTTP、不修改 timer/service；`units` 只输出 unit 文本。从当前源码运行版本为 `0.5.0a7`，从已发布 a6 包运行仍为 `0.5.0a6`；随后可见帮助、`CONFIG_VALID`、`READ_CONTRACT_PASS`、`STATE_CONTRACT_VALID`、日历预览和 unit 文本。合成发现应标记 `evidence_mode=SYNTHETIC`、`http_calls=0`、`read_calls=5`。样例账本的“已完成”仅是测试数据。
+These commands do not read real credentials, send HTTP requests, or modify timers/services; `units` only prints unit text. The current source reports `0.5.0a7`, while the published a6 package still reports `0.5.0a6`. Subsequent output includes help, `CONFIG_VALID`, `READ_CONTRACT_PASS`, `STATE_CONTRACT_VALID`, a calendar preview, and unit text. Synthetic discovery should report `evidence_mode=SYNTHETIC`, `http_calls=0`, and `read_calls=5`. Completed periods in the sample ledger are test data only.
 
-### 支持什么
+### traffic: configuration and deployment
 
-| 能力 | 具体行为 |
-|---|---|
-| 月日历 | 按 IANA 时区的月日和时刻计算，保留短月与夏令时检查 |
-| 固定 30 天 | 以不可变 UTC 锚点每 `2592000` 秒计算账期；每天唤醒，只有合法账期才重置 |
-| 对象与额度 | 每台主机一个受管任务、一个本机 VLESS Inbound、1—16 个 Client；核对 ID/UUID、完整客户端集合、独立额度和共享入口额度 |
-| 恢复策略 | `stop` 要求启用状态符合契约；`quota-recovery` 只允许满足本人有限额度耗尽条件的恢复；`hold` 保持禁用且不重置 |
-| 防重复 | 写前持久记录意图，同一授权周期每一步最多发一次请求；不确定结果阻断后续执行，不能自动重试 |
-| 生命周期 | 配置计划、暂停/恢复、审计、整包升级、凭据轮换及文件回退 |
-| 旧部署接管 | 只接收已审核的 VMISS r2、VMRack 35/49 旧来源；旧来源正向接管仍限官方 `3.7.0` |
+Read the [3.11.0 synthetic configuration](doc/fixtures/3.11.0/config.json) for the complete JSON structure, [P1](doc/p1-contract.md) for the field contract, and the [VMRack contract](doc/vmrack-contract.md) for fixed periods. The sample `.invalid` addresses, UUIDs, host digests, and quotas must not be used directly in a real deployment.
 
-### 配置与部署流程
+Check the following when preparing a configuration:
 
-完整 JSON 结构可从 [3.11.0 合成配置](doc/fixtures/3.11.0/config.json)阅读，字段契约见 [P1](doc/p1-contract.md)，固定周期见 [VMRack 契约](doc/vmrack-contract.md)。样例中的 `.invalid` 地址、UUID、主机摘要和额度都不能直接用于实际部署。
+- `task_id`, `host_id_sha256`, and `panel_binding_id`: stable task, host, and panel bindings.
+- `panel`: the exact version, local panel URL, and loopback connection address; keep the token in a separate protected file.
+- `inbound` and `clients`: the real inbound and complete client identities, quotas in bytes, and recovery policies; display names cannot replace IDs/UUIDs.
+- `schedule`: monthly calendars use v1 or v2; fixed 30-day periods use `vps-kit.traffic.config/v2` with an explicit anchor and first permitted boundary.
+- `provider`: provider units, metering model, reserve, and budgets for other workloads. The tool validates the declared budget relationships; it does not prove that provider metering equals panel metering.
 
-准备配置时，需要核对以下内容：
+Use the following sequence. Perform writes on the target host only after isolated acceptance and recovery preparation are complete:
 
-- `task_id`、`host_id_sha256`、`panel_binding_id`：任务、主机和面板的稳定绑定。
-- `panel`：精确版本、本机面板 URL 与回环连接地址；Token 单独保存在受保护文件中。
-- `inbound`、`clients`：真实入口和完整客户端身份、配额字节数、恢复策略；显示名称不能替代 ID/UUID。
-- `schedule`：月日历使用 v1 或 v2；固定 30 天使用 `vps-kit.traffic.config/v2`，并明确锚点和首次允许边界。
-- `provider`：商家单位、计量模型、预留和其他业务预算。工具校验声明的预算关系，不证明商家计量与面板相等。
+1. Use `validate-config`, `calendar`, and `units` offline to check the configuration, billing boundaries, and units.
+2. On the target Linux host, use `status` to check the environment, then `discover --local --token-file …` to read the bound objects. It does not select or create an inbound.
+3. For initial installation or legacy takeover, use `deployment-plan → deployment-apply`; select `--activation paused` for the candidate first. See [P3](doc/p3-contract.md) and the [VMRack takeover contract](doc/vmrack-contract.md) for options and evidence files.
+4. After installation, use `deployment-audit`, `check`, and `audit` to check files, panel conditions, and history. Explicitly `resume` only after the conditions are met; use `pause` for routine suspension.
+5. For later configuration changes, program upgrades, and panel version changes, follow [Upgrading](#upgrading).
 
-建议按以下顺序操作；现场写操作应在完成隔离验收及恢复准备后进行：
+`execute` is the natural billing-boundary entry point, restricted by systemd invocation identity; it cannot be used to reset counters immediately by hand. Missed periods are not caught up automatically. Lost responses, late commits, or damaged history require a manual audit. File rollback preserves the ledger and counters and leaves scheduling paused; it does not mean automation has resumed. See the [CLI action table](doc/cli.md) for all side effects and options.
 
-1. 用 `validate-config`、`calendar`、`units` 离线核对配置、业务边界和 unit。
-2. 在目标 Linux 上用 `status` 检查环境，再用 `discover --local --token-file …` 读取已绑定的对象；它不会选择或创建入口。
-3. 初次安装或旧来源接管，使用 `deployment-plan → deployment-apply`；候选先选择 `--activation paused`。参数和证据文件见 [P3](doc/p3-contract.md) 与 [VMRack 接管契约](doc/vmrack-contract.md)。
-4. 安装后通过 `deployment-audit`、`check`、`audit` 核对文件、面板条件与历史；满足条件后才显式 `resume`。日常暂停使用 `pause`。
-5. 后续业务配置修改使用 revision+1 的 `plan → prepare → apply`；程序更新使用整包 `--kind upgrade`。**工具升级不等于面板升级**：面板版本变化还需配置修订和字段/历史复核，不能只改版本字符串放行。
+### REALITY: candidate discovery and probing
 
-`execute` 是受 systemd 调用身份约束的自然账期入口，不能手工立即清零。漏期不自动补跑；响应丢失、晚提交或历史损坏需人工审计。文件回退保留账本及计数，调度保持暂停，不表示自动化已经恢复。完整副作用和参数见 [CLI 动作表](doc/cli.md)。
+The local source also provides `reality discover` and `reality verify`: given a VPS IPv4 address, use free public data to find candidates in the same ASN or at nearby universities/research facilities, then verify them on the VPS. The original `probe` behavior is retained, and proxy configuration is not changed automatically. The new commands have not been published in the a6 assets. See [candidate discovery and verification](doc/cli.md#reality-候选发现与验证基础版) for the full workflow, scope budgets, and exit codes.
 
-### VMRack 三台 VPS 需求
+Target is the actual `domain:port` or `IP:port` endpoint to connect to; SNI is the server name sent in the TLS handshake. Test them as a pair. A successful result for one domain cannot be applied to another IP address.
 
-固定周期需求包含三个条目，第三台名称已确认为 **`L1.VPS.1C1G.Base`**，对应原 `VMRack-18`。以下为已登记需求，未表示已安装或启用任务；前两台保留既有历史标签和锚点，现场状态仍需核实。
-
-| 条目 | 名称 / 历史标签 | 重置锚点（Asia/Singapore） | UTC |
-|---|---|---|---|
-| 1 | VMRack-35 | 2026-11-09 09:50:00 | `2026-11-09T01:50:00Z` |
-| 2 | VMRack-49 | 2026-11-20 10:35:00 | `2026-11-20T02:35:00Z` |
-| 3 | **L1.VPS.1C1G.Base / VMRack-18** | **2026-11-16 10:05:00** | **`2026-11-16T02:05:00Z`** |
-
-三台均沿用固定 `2592000` 秒周期。第三台后两次边界为新加坡时间 `2026-12-16 10:05:00`、`2027-01-15 10:05:00`，不是每月 16 日。可离线核对换算：
-
-```powershell
-python -B bin/vps-kit traffic anchor --local-time '2026-11-16 10:05:00' --timezone Asia/Singapore
-```
-
-输出应包含 `anchor_utc=2026-11-16T02:05:00Z`、`authorization=NOT_GRANTED`。第三台的 v2 `schedule` 示例、首期规则和配额效力见 [需求补充](doc/vmrack-contract.md#第三台-vps-需求补充2026-11-04)。历史 1000/500/500 GiB 仍是预算候选，名称确认不等于实际配额验证。此条目使用原生固定周期；未知旧脚本不能自动迁移。
-
-## 使用 REALITY 探针
-
-本地源码另提供 `reality discover` 与 `reality verify`：输入 VPS IPv4，通过免费公开数据分别发现同 ASN、附近大学/研究设施的候选，再在 VPS 上验证。保留原有 `probe` 行为，不自动修改代理配置；新命令尚未发布到 a6 附件。完整流程、范围预算和退出码见 [候选发现与验证](doc/cli.md#reality-候选发现与验证基础版)。
-
-Target 是实际连接的 `域名:端口` 或 `IP:端口`；SNI 是 TLS 握手中的服务器名称。两者应成对测试，不能把某个域名的成功结果套到另一个 IP。
-
-以下域名仅为输入格式示例，不表示已推荐或实测通过；执行时会发起网络连接，默认输出 JSON，重定向会保存到本地文件：
+The domains below illustrate input syntax only; they are neither recommendations nor verified targets. Execution makes network connections and outputs JSON by default; redirection saves the output to a local file:
 
 ```powershell
 python -B bin/vps-kit reality probe --help
@@ -121,17 +112,49 @@ python -B bin/vps-kit reality probe --target example.com:443 --sni example.com
 python -B bin/vps-kit reality probe --target example.com:443 --sni example.com > probe-result.json
 ```
 
-已有 RealiTLScanner v0.2.3 CSV 时，可以显式读取并复验；`candidates.csv` 是你提供的文件：
+If you already have a RealiTLScanner v0.2.3 CSV, explicitly load and recheck it; `candidates.csv` is a file you supply:
 
 ```powershell
 python -B bin/vps-kit reality probe --from-scanner candidates.csv --port 443 > probe-result.json
 ```
 
-探针逐地址检查 TLS 1.3、X25519、ALPN h2、证书链/有效期/SAN 名称匹配。逐项查看结果：`BASELINE_PASS` 为本次基线通过，`BASELINE_FAIL` 为明确不符合，`INCOMPLETE` 为证据不完整。顶层 `PROBE_COMPLETE` 只代表流程结束。退出码 `0/1/2` 分别对应全部基线通过、存在失败或未完成、输入/环境/运行错误；详情见 [结果边界](doc/cli.md#检查与结果边界)。
+The probe checks each address for TLS 1.3, X25519, ALPN h2, the certificate chain, validity period, and SAN name matching. Inspect the individual results: `BASELINE_PASS` means the current baseline passed, `BASELINE_FAIL` means a definite mismatch, and `INCOMPLETE` means evidence is incomplete. Top-level `PROBE_COMPLETE` means only that the process finished. Exit codes `0/1/2` mean all baselines passed, at least one failed or incomplete result, and an input/environment/runtime error, respectively. See [result boundaries](doc/cli.md#检查与结果边界).
 
-它不发送 HTTP、不修改面板或 Xray、不运行扫描器。TLS 通过后仍要在实际 VPS 上验证 HTTP 行为与 Xray/客户端连接；不证明长期稳定性或抗封锁效果。七地区候选和手工复验见 [安装与人工复验指南](doc/cli.md#vps-安装与七地区人工复验)，安装命令固定为 `0.5.0a6`。
+The `probe` command does not send HTTP requests, modify the panel or Xray, or run a scanner. After TLS passes, HTTP behavior and Xray/client connections still need verification on the actual VPS. A pass does not establish long-term stability or resistance to blocking. See the [installation and manual recheck guide](doc/cli.md#vps-安装与七地区人工复验) for candidates in seven regions and manual checks; its installation commands are pinned to `0.5.0a6`.
 
-## 开发与打包
+## Upgrading
+
+For configuration changes, use revision+1 with `plan → prepare → apply`. For program updates, use a whole-package `--kind upgrade` transaction instead of overwriting the active directory. **A tool upgrade is not a panel upgrade**: a panel version change also requires a configuration revision and a review of fields/history; changing only the version string is insufficient.
+
+File rollback preserves the ledger and counters and leaves scheduling paused; it does not mean automation has resumed. For upgrading VMISS Basic from a6 or Core from a5 and controlled advancement of billing times, see the local, unpublished controlled advancement guide (`doc/schedule-advance.md`). For the general whole-package upgrade procedure, see the [CLI reference](doc/cli.md#7-已有受管-traffic-的整包升级).
+
+## Recorded requirements
+
+### Three VMRack VPS hosts
+
+The fixed-period requirements contain three entries. The third host's name is confirmed as **`L1.VPS.1C1G.Base`**, formerly `VMRack-18`. These are recorded requirements, not confirmation that tasks are installed or active. The first two retain their historical labels and anchors; their actual state still needs checking on site.
+
+| Entry | Name / historical label | Reset anchor (Asia/Singapore) | UTC |
+|---|---|---|---|
+| 1 | VMRack-35 | 2026-11-09 09:50:00 | `2026-11-09T01:50:00Z` |
+| 2 | VMRack-49 | 2026-11-20 10:35:00 | `2026-11-20T02:35:00Z` |
+| 3 | **L1.VPS.1C1G.Base / VMRack-18** | **2026-11-16 10:05:00** | **`2026-11-16T02:05:00Z`** |
+
+All three use fixed `2592000`-second periods. The third host's next two boundaries are `2026-12-16 10:05:00` and `2027-01-15 10:05:00` in Singapore time, rather than the 16th of every month. Check the conversion offline:
+
+```powershell
+python -B bin/vps-kit traffic anchor --local-time '2026-11-16 10:05:00' --timezone Asia/Singapore
+```
+
+The output should include `anchor_utc=2026-11-16T02:05:00Z` and `authorization=NOT_GRANTED`. See the [requirements supplement](doc/vmrack-contract.md#第三台-vps-需求补充2026-11-04) for the third host's v2 `schedule` example, first-period rules, and quota status. Historical values of 1000/500/500 GiB remain budget candidates; confirming the name does not verify actual quotas. This entry uses native fixed periods; unknown legacy scripts cannot be migrated automatically.
+
+## Project status
+
+**Current source: `0.5.0a7`, an unpublished local development candidate. The existing download remains `0.5.0a6` Alpha.** a7 adds `traffic preflight → apply → verify` and fixed N-day billing periods, reusing P2/P3; none of the three stages resets counters or automatically changes quotas. See the [CLI reference](doc/cli.md#三阶段入口a7-本地候选). The a6 fixes for initial installation and the local-source GUID check in 3.11.0 are retained. Exact supported panel versions remain `3.7.0`, `3.10.2`, and `3.11.0`; see the [compatibility notes](doc/3x-ui-3.11.0-compatibility.md). Local tests do not establish acceptance of real panel writes, Linux/systemd integration, or production workloads.
+
+Current evidence covers source checks and synthetic tests for all three panel adapters. Linux permissions/flock/fsync, systemd/cgroup, real 3X-UI POST requests, database upgrades, natural billing boundaries, and proxy workloads still require acceptance in the target environment. Historical test records apply only to the version tested at the time; see the [compatibility notes](doc/3x-ui-3.11.0-compatibility.md) for the scope of the added 3.11.0 support.
+
+## Development and packaging
 
 ```powershell
 python -B tests/run.py
@@ -141,29 +164,45 @@ python -B bin/vps-kit traffic package-build --help
 python -B bin/vps-kit traffic package-verify --help
 ```
 
-完整离线回归禁止外网，面板写入和系统管理使用替身；两项回环测试只在本机临时监听。测试方法与 CI 边界见 [CONTRIBUTING](CONTRIBUTING.md)。打包工具按固定清单生成带 manifest 的 ZIP；不会下载依赖、发布或部署。已受管主机更新必须走整包事务，不覆盖现役目录。
+The full offline regression suite blocks external network access and uses test doubles for panel writes and system management. The two loopback tests listen temporarily on the local host only. See [CONTRIBUTING](CONTRIBUTING.md) for test methods and CI boundaries. The packaging tool creates a manifest-bearing ZIP from a fixed file list; it does not download dependencies, publish, or deploy. Updates on managed hosts must use a whole-package transaction instead of overwriting the active directory.
 
-如需生成离线包，在仓库根目录执行下列命令，输出文件必须尚不存在；将构建输出的 `sha256` 值代入校验命令。包内同时包含三版本合成示例，不能直接当作生产配置：
+The Chinese README is provided in the source repository; the current fixed package list does not include `README.zh-CN.md`.
+
+To build an offline package, run the following from the repository root. The output file must not already exist. Replace the placeholder in the verification command with the `sha256` value from the build output. The package includes synthetic examples for all three panel versions; they are not production configurations:
 
 ```powershell
 python -B bin/vps-kit traffic package-build --source . --output vps-kit-0.5.0a7.zip
-python -B bin/vps-kit traffic package-verify --package vps-kit-0.5.0a7.zip --expect-sha256 '<构建输出的sha256>'
+python -B bin/vps-kit traffic package-verify --package vps-kit-0.5.0a7.zip --expect-sha256 '<sha256 from build output>'
 ```
 
-| 目录 | 内容 |
+| Path | Contents |
 |---|---|
-| `bin/vps-kit` | 统一 CLI 入口 |
-| `src/vps_kit/traffic/` | 配置、调度、面板适配、执行/历史、部署与迁移 |
-| `src/vps_kit/reality/` | 候选输入、TLS 探测与命令输出 |
-| `tests/` | 合成契约、故障注入和本机回环测试 |
-| `doc/` | 使用文档、实现契约、固定上游证据和历史评审/验收计划 |
+| `bin/vps-kit` | Unified CLI entry point |
+| `src/vps_kit/traffic/` | Configuration, scheduling, panel adapters, execution/history, deployment, and migration |
+| `src/vps_kit/reality/` | Candidate input, TLS probes, and command output |
+| `tests/` | Synthetic contracts, fault injection, and local loopback tests |
+| `doc/` | User documentation, implementation contracts, pinned upstream evidence, and historical reviews/acceptance plans |
 
-当前证据范围：三版本适配有源码核对和合成测试；Linux 权限/flock/fsync、systemd/cgroup、真实 3X-UI POST、数据库升级、自然账期和代理业务仍需目标环境验收。历史测试记录只对当时版本有效；新增 `3.11.0` 的边界见 [适配说明](doc/3x-ui-3.11.0-compatibility.md)。
+## Documentation
 
-## 文档、反馈与许可证
+The following documents are in Chinese.
 
-从 [文档索引](doc/README.md)查阅契约与历史记录，版本变化见 [CHANGELOG](CHANGELOG.md)。普通问题提供最小脱敏复现；漏洞报告按 [SECURITY](SECURITY.md)处理，不公开 Token、完整生产配置、数据库或原始日志。
+| Document | Contents |
+|---|---|
+| [Documentation index](doc/README.md) | User documentation, implementation contracts, and historical records |
+| [CLI reference](doc/cli.md) | All commands, options, side effects, and result boundaries |
+| [3X-UI compatibility notes](doc/3x-ui-3.11.0-compatibility.md) | Exact version adaptation and verification boundaries |
+| Controlled advancement guide (local, unpublished) | `doc/schedule-advance.md`: upgrades from a5/a6 and advancement of monthly billing times; not included in this repository revision |
+| [REALITY selection policy](doc/reality-target-strategy.md) | Candidate recommendation policy and commands across VPS hosts |
+| [Development and contributing](CONTRIBUTING.md) | Development environment, validation entry points, and CI boundaries |
+| [Changelog](CHANGELOG.md) | Version changes |
 
-本项目代码、文档及获授权的旧脚本测试材料采用 [MIT License](LICENSE)，署名 `alieismy`。JSON fixture 是自行构造的合成数据；旧脚本 fixture 是获授权的脱敏兼容测试材料，仅读取字节，不执行 Bash，详见 [fixture 说明](tests/traffic/fixtures/README.md)。
+## Feedback
 
-本项目独立实现 API 客户端，不随包分发 3X-UI。上游 [v3.7.0](https://github.com/MHSanaei/3x-ui/blob/v3.7.0/LICENSE)、[v3.10.2](https://github.com/MHSanaei/3x-ui/blob/v3.10.2/LICENSE)、[v3.11.0](https://github.com/MHSanaei/3x-ui/blob/v3.11.0/LICENSE) 采用 GPLv3；本项目 MIT 声明不替代上游许可。固定依据见 [源码证据](doc/p1-source-evidence.json)。REALITY 探针不包含 SNIProbe 或 RealiTLScanner 实现；读取 [RealiTLScanner v0.2.3](https://github.com/XTLS/RealiTLScanner/tree/e5e114747aa8c6dfa4b394a0782f241bf72bdce6) 的 CSV 不表示分发该软件，其上游许可证为 MPL-2.0。
+Report bugs and suggestions in [GitHub Issues](https://github.com/alieismy/vps-kit/issues), with a minimal, redacted reproduction. Report security vulnerabilities privately as described in [SECURITY.md](SECURITY.md). Do not publish tokens, complete production configurations, databases, or raw logs.
+
+## License
+
+Project code, documentation, and authorized legacy-script test materials are licensed under the [MIT License](LICENSE), attributed to `alieismy`. JSON fixtures are independently constructed synthetic data. Legacy-script fixtures are authorized, redacted compatibility-test materials; their bytes are read without executing Bash. See the [fixture notes](tests/traffic/fixtures/README.md).
+
+This project independently implements an API client and does not distribute 3X-UI in its package. Upstream [v3.7.0](https://github.com/MHSanaei/3x-ui/blob/v3.7.0/LICENSE), [v3.10.2](https://github.com/MHSanaei/3x-ui/blob/v3.10.2/LICENSE), and [v3.11.0](https://github.com/MHSanaei/3x-ui/blob/v3.11.0/LICENSE) use GPLv3; this project's MIT declaration does not replace the upstream license. See the pinned [source evidence](doc/p1-source-evidence.json). The REALITY probe contains no SNIProbe or RealiTLScanner implementation. Reading CSV output from [RealiTLScanner v0.2.3](https://github.com/XTLS/RealiTLScanner/tree/e5e114747aa8c6dfa4b394a0782f241bf72bdce6) does not mean distributing that software; its upstream license is MPL-2.0.
