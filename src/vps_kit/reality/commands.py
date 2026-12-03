@@ -14,9 +14,76 @@ def add_arguments(tools):
     probe.add_argument('--sni', help='单目标的具体 DNS 名称，不接受 IP/通配符')
     probe.add_argument('--port', help='仅 CSV 输入；扫描端口，默认 443（CSV 不含端口）')
     probe.add_argument('--timeout', default='5', help='每次 TCP/TLS 阶段超时秒数，0.1–30；不含 OS DNS 等待')
+    discovery = actions.add_parser('discover', help='公开数据发现同 ASN/附近机构候选；不扫描网段')
+    discovery.add_argument('--vps-ip', required=True, help='VPS 公网 IPv4；会提交给 RIPEstat/IPinfo')
+    discovery.add_argument('--latitude', help='显式指定 VPS 纬度，与 --longitude 一起使用')
+    discovery.add_argument('--longitude', help='显式指定 VPS 经度，跳过 IPinfo 定位')
+    discovery.add_argument('--radius-km', default='100', help='机构位置搜索半径，1–500 km；不是服务器距离')
+    discovery.add_argument('--institution-pages', default='3', help='ROR 每类页数上限，1–5；教育/研究设施各查，每页最多 20 条')
+    discovery.add_argument('--max-domains', default='40', help='最多查询 1–100 个域名，每域名最多 4 个 IPv4')
+    discovery.add_argument('--domain', action='append', default=[], help='补充候选域名，可重复；优先纳入预算')
+    discovery.add_argument('--timeout', default='5', help='公开源单次请求超时，0.1–30 秒；不含 OS DNS 等待')
+    verify = actions.add_parser('verify', help='在执行主机刷新 DNS/ASN，验证候选 TLS 与 HTTP HEAD')
+    verify.add_argument('--from-discovery', required=True, metavar='FILE', help='discover 输出的 JSON')
+    verify.add_argument('--samples', default='3', help='每个地址计划采样次数，1–5；不是失败重试')
+    verify.add_argument('--max-candidates', default='20', help='最多验证 1–40 个域名/IP 配对；省略项显式报告')
+    verify.add_argument('--timeout', default='5', help='连接/握手/HTTP 阶段超时，0.1–30 秒；不含 OS DNS 等待')
+
+
+def numeric(value, low, high, integer=False):
+    try:
+        result = int(value) if integer else float(value)
+        if math.isfinite(result) and low <= result <= high:
+            return result
+    except (ValueError, TypeError):
+        pass
+    raise ProbeError('DISCOVERY_OR_VERIFY_ARGUMENTS')
+
+
+def run_workflow(args):
+    try:
+        from .sources import PublicSources, coordinates, public_ipv4
+        from .discovery import discover
+        from .verification import read_candidates, verify
+        timeout = numeric(args.timeout, 0.1, 30)
+        if args.action == 'discover':
+            ip = public_ipv4(args.vps_ip)
+            if (args.latitude is None) != (args.longitude is None):
+                raise ProbeError('COORDINATES_PAIR_REQUIRED')
+            center = coordinates(args.latitude, args.longitude) if args.latitude is not None else None
+            radius = numeric(args.radius_km, 1, 500)
+            pages = numeric(args.institution_pages, 1, 5, True)
+            limit = numeric(args.max_domains, 1, 100, True)
+            from .inputs import dns_name
+            domains = list(dict.fromkeys(dns_name(d) for d in args.domain))
+            if len(domains) > limit:
+                raise ProbeError('EXPLICIT_DOMAINS_EXCEED_LIMIT')
+            report = discover(PublicSources(timeout), ip, center=center, radius=radius,
+                              pages=pages, limit=limit, extra_domains=domains)
+            code = 0 if report['result'] == 'DISCOVERY_COMPLETE' else 1
+        else:
+            samples = numeric(args.samples, 1, 5, True)
+            limit = numeric(args.max_candidates, 1, 40, True)
+            ip, rows = read_candidates(args.from_discovery)
+            if not rows:
+                raise ProbeError('NO_CANDIDATES_TO_VERIFY')
+            report = verify(PublicSources(timeout), ip, rows, timeout=timeout, samples=samples, limit=limit)
+            code = 0 if (report['results'] and not report['issues'] and not report['pending_candidates']
+                         and all(r['status'] == 'CANDIDATE_PASS' for r in report['results'])) else 1
+            if report['result'] == 'CANCELLED':
+                code = 130
+        return report, code
+    except ProbeError as error:
+        return {'result': 'FAIL', 'code': error.code, 'script_writes': 0, 'raw_input_hidden': True}, 2
+    except ImportError:
+        return {'result': 'FAIL', 'code': 'PROBE_SSL_UNAVAILABLE', 'script_writes': 0}, 2
+    except KeyboardInterrupt:
+        return {'result': 'CANCELLED', 'script_writes': 0, 'automatic_retry': False}, 130
 
 
 def run(args):
+    if getattr(args, 'action', 'probe') in ('discover', 'verify'):
+        return run_workflow(args)
     report = {'result': 'FAIL', 'schema': 'vps-kit.reality-probe/v1', 'results': [],
               'http': 'NOT_TESTED', 'reality': 'NOT_TESTED', 'script_writes': 0,
               'automatic_retry': False, 'connections_attempted': 0, 'input_rows': 0,

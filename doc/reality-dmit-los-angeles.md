@@ -1,0 +1,558 @@
+# DMIT Los Angeles：REALITY 候选发现与验证操作手册
+
+适用日期：2026-12-03。适用于含 `reality discover` / `reality verify` 的当前源码；既有 a6 发行附件不包含这两个入口。本文是操作步骤，不是该 VPS 已运行成功的验收记录。参数和数据契约以 [CLI 参考](cli.md#reality-候选发现与验证基础版)为准。
+
+## 1. 范围与前提
+
+本流程从 Windows 上传当前源码，在 DMIT Los Angeles VPS 的独立目录中发现并验证候选，最后下载报告。
+
+- 默认使用 root 和 Bash；Windows 使用 PowerShell，已有 `tar.exe`、`ssh.exe`、`scp.exe`。
+- VPS 已有 CPython 3.11+、OpenSSL 3、系统 CA 信任证书，以及 `tar`、`sha256sum`。先检查能力，失败时停止，不自动安装或替换依赖。
+- 采用已有 SSH 认证方式。非默认 SSH 端口在第一步填写；若使用专用私钥，在各 `ssh.exe` / `scp.exe` 调用中使用现有的 `-i` 参数，不把私钥放进源码包。
+- 源码包取自当前磁盘，包含尚未提交的源码改动。打包时避免同时编辑源码。不上传 `.git`、测试报告或现役配置。
+- 不执行 `pip install`、`traffic` 动作、systemd 操作、面板 API 调用或 Target/SNI 切换。
+- 不覆盖现役 `/usr/local/lib/vps-kit/current`，不改动 3X-UI、Xray、DNS、SSH、防火墙或订阅配置。
+- 新增文件仅为 Windows 临时目录中的上传包/下载报告，以及 VPS 的 `/root/reality-candidate-runs/<本次唯一编号>/`。
+
+发现阶段访问公开数据源，验证阶段向候选发送 TCP/TLS 和有限 HTTP HEAD 请求。它们会使用 VPS 的现有网络路径；透明代理、TUN 和系统路由仍可能影响结果。工具不验证执行主机确实拥有输入的 VPS IP，因此应确认 SSH 登录的是目标 DMIT Los Angeles 主机。
+
+## 2. Windows：打包、上传并登录 VPS
+
+在 **vps-kit 仓库根目录**打开 PowerShell。以下脚本使用当前目录作为源码根目录，询问 VPS 公网 IPv4；如 SSH 端口不是 22，先修改 `$SshPort`。
+
+保留这个 PowerShell 窗口，最后下载报告时复用变量。脚本不改变 Git 状态，不提交或发布源码。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$Repo = (Get-Location).Path
+$SshPort = 22
+
+$VpsAddress = [System.Net.IPAddress]::Parse(
+    (Read-Host '请输入 DMIT Los Angeles VPS 的公网 IPv4').Trim()
+)
+if ($VpsAddress.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) {
+    throw '本流程要求 IPv4 地址'
+}
+$VpsIPv4 = $VpsAddress.ToString()
+$SshTarget = "root@$VpsIPv4"
+
+Get-Command tar.exe, ssh.exe, scp.exe -ErrorAction Stop | Out-Null
+foreach ($RelativePath in @(
+    'bin/vps-kit',
+    'src/vps_kit/reality/discovery.py',
+    'src/vps_kit/reality/verification.py'
+)) {
+    if (-not (Test-Path -LiteralPath (Join-Path $Repo $RelativePath))) {
+        throw "缺少 $RelativePath；请确认当前目录是包含新功能的源码根目录"
+    }
+}
+
+$RunId = 'lax-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' +
+    [guid]::NewGuid().ToString('N').Substring(0, 8)
+$LocalStage = Join-Path ([System.IO.Path]::GetTempPath()) "reality-$RunId"
+New-Item -ItemType Directory -Path $LocalStage | Out-Null
+
+$Archive = Join-Path $LocalStage 'source.tar.gz'
+$Checksum = Join-Path $LocalStage 'source.tar.gz.sha256'
+$InputFile = Join-Path $LocalStage 'vps-ip.txt'
+$RemoteRun = "/root/reality-candidate-runs/$RunId"
+
+& tar.exe -czf $Archive `
+    --exclude=__pycache__ `
+    --exclude='*.pyc' `
+    -C $Repo `
+    bin src pyproject.toml README.md LICENSE
+if ($LASTEXITCODE -ne 0) { throw '源码打包失败' }
+
+$ArchiveHash = (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash.ToLowerInvariant()
+# 校验清单必须使用 LF；Windows 默认 CRLF 会让部分 sha256sum 将 CR 当作文件名字符
+[System.IO.File]::WriteAllText(
+    $Checksum, "$ArchiveHash  source.tar.gz`n", [System.Text.Encoding]::ASCII
+)
+$VpsIPv4 | Set-Content -LiteralPath $InputFile -Encoding ascii
+
+# 保存非凭据参数，PowerShell 窗口关闭后仍可恢复下载入口
+[pscustomobject]@{
+    RunId = $RunId
+    VpsIPv4 = $VpsIPv4
+    SshPort = $SshPort
+    RemoteRun = $RemoteRun
+    LocalStage = $LocalStage
+} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $LocalStage 'run-info.json') -Encoding utf8
+
+Write-Host "本地文件目录（请记录，失败后也可恢复参数）：$LocalStage"
+Write-Host "本次远端目录：$RemoteRun"
+& ssh.exe -p $SshPort $SshTarget `
+    "umask 077; mkdir -p /root/reality-candidate-runs && mkdir '$RemoteRun'"
+if ($LASTEXITCODE -ne 0) { throw 'SSH 连接或远端目录创建失败' }
+
+& scp.exe -P $SshPort $Archive $Checksum $InputFile "${SshTarget}:${RemoteRun}/"
+if ($LASTEXITCODE -ne 0) { throw '上传失败；不要继续解压' }
+
+Write-Host "本地文件目录：$LocalStage"
+Write-Host '登录后，请复制执行下面这条 cd 命令：'
+Write-Host "cd '$RemoteRun'"
+Write-Host '请记录上述目录，再进入 VPS。'
+& ssh.exe -p $SshPort $SshTarget
+```
+
+登录后，复制执行刚打印的 `cd '/root/reality-candidate-runs/…'`。不要切到现役 vps-kit 的安装目录。
+
+上传失败时，原有配置不受影响；本次目录可能只包含部分文件。先排查 SSH/上传问题，保留该目录，不继续解压或运行。
+
+## 3. VPS：校验、解压和能力检查
+
+以下命令均在目标 VPS 的 Bash 中执行。每个代码块成功后再进入下一个；`exit 1` 会结束当前 SSH shell，以阻止失败后继续运行。
+
+```bash
+WorkDir="$(pwd -P)"
+if [ "$(dirname "$WorkDir")" != /root/reality-candidate-runs ]; then
+    printf 'STOP: 请先进入本次唯一编号目录。\n'
+    exit 1
+fi
+umask 077
+
+sha256sum -c source.tar.gz.sha256 || exit 1
+mkdir "$WorkDir/source" "$WorkDir/reports" || exit 1
+tar -xzf "$WorkDir/source.tar.gz" -C "$WorkDir/source" || exit 1
+cd "$WorkDir/source" || exit 1
+```
+
+必须看到 `source.tar.gz: OK`，且没有解压错误。若目录已存在，先确认是否已执行过本步，不重复解压或覆盖文件。
+
+```bash
+cat /etc/os-release
+
+python3 -B - <<'PY'
+import sys
+import ssl
+
+if sys.implementation.name != "cpython" or sys.version_info < (3, 11):
+    raise SystemExit("STOP: 需要 CPython 3.11 或更新版本")
+
+sys.path.insert(0, "src")
+from vps_kit.reality.probe import create_context
+
+context = create_context()
+stats = context.cert_store_stats()
+if stats.get("x509_ca", 0) == 0:
+    raise SystemExit("STOP: 当前 Python 未加载到 CA 信任证书")
+
+print("Python:", sys.version.split()[0])
+print("OpenSSL:", ssl.OPENSSL_VERSION)
+print("CA certificates:", stats["x509_ca"])
+print("TLS_CONTEXT_CHECK=PASS")
+PY
+if [ "$?" -ne 0 ]; then exit 1; fi
+
+python3 -B bin/vps-kit reality || exit 1
+```
+
+预期看到 `TLS_CONTEXT_CHECK=PASS`，以及含 `probe`、`discover`、`verify` 的 `actions` 数组。此检查只创建 TLS 上下文，不连接候选，也不证明目标可用。能力不满足时停止，记录错误，不在本流程中升级运行环境。
+
+## 4. VPS：发现 Los Angeles 候选
+
+搜索中心采用洛杉矶市区近似坐标，半径 100 km，并优先查询此前使用的 `www.ipam.ucla.edu`。该坐标不是实际机房位置；显式指定坐标会跳过 IPinfo 定位。
+
+正常域名不需要 `\.` 转义。命令只发现候选，不证明 TLS 通过。
+
+```bash
+VPS_IP="$(tr -d '\r\n' < "$WorkDir/vps-ip.txt")"
+
+if [ -e "$WorkDir/reports/candidates-lax.json" ]; then
+    printf 'STOP: 发现报告已存在，请保留旧结果，勿直接覆盖。\n'
+else
+    python3 -B "$WorkDir/source/bin/vps-kit" reality discover \
+      --vps-ip "$VPS_IP" \
+      --latitude 34.05 \
+      --longitude -118.24 \
+      --radius-km 100 \
+      --institution-pages 3 \
+      --max-domains 40 \
+      --domain www.ipam.ucla.edu \
+      --timeout 5 \
+      > "$WorkDir/reports/candidates-lax.json"
+    DISCOVER_RC=$?
+    printf 'DISCOVER_EXIT_CODE=%s\n' "$DISCOVER_RC"
+fi
+```
+
+| 退出码 | 处理 |
+|---|---|
+| `0` | 本次有限发现流程完成，查看结果 |
+| `1` | 存在部分失败；有效报告中的候选仍可进入验证 |
+| `2` 或其他错误码 | 查看错误，不进入验证 |
+| `130` | 已取消，先检查报告是否完整，不直接进入验证 |
+
+输入的 VPS IPv4 会交给 RIPEstat，候选域名交给 Google Public DNS，坐标范围交给 ROR。使用的公开接口不需要本工具持有凭据，可能限流或不可用。数据源和覆盖限制详见 [CLI 参考](cli.md#reality-候选发现与验证基础版)。
+
+## 5. VPS：查看两组发现结果
+
+以下命令只读取报告，不联网：
+
+```bash
+python3 -B - "$WorkDir/reports/candidates-lax.json" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8-sig") as f:
+    data = json.load(f)
+if data.get("schema") != "vps-kit.reality-candidates/v1":
+    print(json.dumps(data, ensure_ascii=False, indent=2))
+    raise SystemExit("STOP: 不是有效的候选发现报告")
+
+print("发现状态:", data["result"])
+print("VPS ASN:", data.get("vps_network", {}).get("asns"))
+print("候选配对总数:", len(data["candidates"]))
+by_id = {row["id"]: row for row in data["candidates"]}
+
+for group, title in (
+    ("same_asn", "同 ASN 候选"),
+    ("nearby_institutions", "附近大学/研究机构候选"),
+):
+    ids = data["groups"].get(group, [])
+    print(f"\n=== {title}：{len(ids)} 个配对 ===")
+    for candidate_id in ids:
+        row = by_id[candidate_id]
+        institutions = "; ".join(
+            f'{x["name"]} ({x["distance_km"]} km)'
+            for x in row.get("institutions", [])
+        )
+        asns = (row.get("network") or {}).get("asns", [])
+        print(f'{row["sni"]}\t{row["address"]}\tASN={asns}\t{institutions}')
+
+for key, title in (
+    ("coverage", "覆盖范围"),
+    ("issues", "数据源/发现问题"),
+    ("not_matched", "未匹配分组的已解析配对"),
+):
+    print(f"\n=== {title} ===")
+    print(json.dumps(data.get(key), ensure_ascii=False, indent=2))
+PY
+```
+
+判断规则：
+
+- 不预设该 VPS 一定属于 AS906，以当前 `vps_network.asns` 为准。
+- 两组可以重叠，不能把两组数量直接相加作为配对总数。
+- “附近”指机构所在地，而非服务器位置；大学网站也可能托管于外地或 CDN。
+- `--domain` 会优先查询 UCLA 域名，但仍须匹配同 ASN 或本轮识别的附近机构才能进入候选组。
+- 空组是有效结果，不代表该 ASN 没有网站；本工具不提供 ASN 完整主机清单。
+- 若候选总数为 0，停止验证，先检查 `issues`、`coverage` 和 `not_matched`。
+
+## 6. VPS：分批验证全部已发现配对
+
+一个域名可能解析到多个 IPv4，因此 40 个域名可能产生超过 40 个配对。以下脚本每批最多 40 个配对，每个配对计划采样 3 次，再由工具按条件执行 HTTP HEAD。
+
+保持 SSH 会话连接。超时较多时运行时间会增加；`--timeout 5` 不是整个任务的总时限，也不覆盖操作系统 DNS 等待。批次脚本是本文的人工执行辅助步骤，不新增常驻服务。
+
+```bash
+python3 -B - "$WorkDir" <<'PY'
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+work = Path(sys.argv[1])
+reports = work / "reports"
+entry = work / "source" / "bin" / "vps-kit"
+# 先使用工具自身的只读校验器检查完整输入，再拆批；无网络请求
+sys.path.insert(0, str(work / "source" / "src"))
+from vps_kit.reality.verification import read_candidates
+read_candidates(reports / "candidates-lax.json")
+with (reports / "candidates-lax.json").open(encoding="utf-8-sig") as f:
+    discovery = json.load(f)
+
+if (
+    discovery.get("schema") != "vps-kit.reality-candidates/v1"
+    or discovery.get("result") not in ("DISCOVERY_COMPLETE", "DISCOVERY_PARTIAL")
+):
+    raise SystemExit("STOP: 发现报告无效，不能进入验证")
+rows = discovery.get("candidates", [])
+if not rows:
+    raise SystemExit("STOP: 没有可验证候选")
+
+batch_count = (len(rows) + 39) // 40
+for number in range(1, batch_count + 1):
+    for prefix in ("candidates-batch", "verification"):
+        path = reports / f"{prefix}-{number:03d}.json"
+        if path.exists():
+            raise SystemExit(f"STOP: 文件已存在，保留已有结果：{path}")
+
+exit_codes = []
+for number, start in enumerate(range(0, len(rows), 40), 1):
+    batch_rows = rows[start:start + 40]
+    batch = dict(discovery)
+    batch["candidates"] = batch_rows
+    batch["groups"] = {
+        group: [row["id"] for row in batch_rows if group in row["groups"]]
+        for group in ("same_asn", "nearby_institutions")
+    }
+    batch["batch"] = {
+        "number": number,
+        "total": batch_count,
+        "original_candidate_count": len(rows),
+    }
+    batch_path = reports / f"candidates-batch-{number:03d}.json"
+    output_path = reports / f"verification-{number:03d}.json"
+    with batch_path.open("x", encoding="utf-8") as f:
+        json.dump(batch, f, ensure_ascii=False, indent=2)
+
+    print(f"正在验证第 {number}/{batch_count} 批，{len(batch_rows)} 个配对……", flush=True)
+    with output_path.open("x", encoding="utf-8") as output:
+        completed = subprocess.run(
+            [
+                sys.executable, "-B", str(entry), "reality", "verify",
+                "--from-discovery", str(batch_path),
+                "--samples", "3", "--max-candidates", "40", "--timeout", "5",
+            ],
+            stdout=output,
+            check=False,
+        )
+    rc = completed.returncode
+    exit_codes.append(rc)
+    print(f"第 {number} 批退出码：{rc}；报告：{output_path}", flush=True)
+    if rc not in (0, 1):
+        raise SystemExit(f"STOP: 第 {number} 批未正常完成，保留报告，不继续下一批")
+
+print("全部批次已执行。退出码：", exit_codes)
+print("退出码 1 表示存在失败、复核项或证据缺口，请查看报告。")
+PY
+```
+
+脚本在拆批前使用工具自身的只读校验器检查完整报告，各批工具再校验自己的输入；非法地址、端口、分组或自身目标会在发起候选验证前被拒绝。每批输入中的 `coverage` 沿用原发现报告，表示原始发现覆盖范围，不是本批验证范围。
+
+验证退出码 `0` 表示该批满足当前检查条件且没有报告级缺口；`1` 表示有失败、复核或不完整项，脚本继续下一批；其他退出码停止后续批次。辅助脚本自身结束不等于所有候选通过，应以每批报告为准。
+
+每批最多 160 次候选连接（40 ×〔3 次 TLS + 1 次 HEAD〕），多个批次的总量累加，公开 ASN 查询另计。没有失败后自动追加的采样，也不扫描网段。
+
+## 7. VPS：查看验证排名与失败原因
+
+下面汇总已生成报告，并把 DNS 阶段失败等尚未确认当前分组的记录单独列出。存在无法读取的文件、未完成批次或待完成候选时，不能宣称全部验证完成。
+
+```bash
+python3 -B - "$WorkDir/reports" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+reports = Path(sys.argv[1])
+files = sorted(reports.glob("verification-[0-9][0-9][0-9].json"))
+if not files:
+    raise SystemExit("没有找到验证报告")
+
+all_rows = []
+report_problems = []
+for path in files:
+    try:
+        with path.open(encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as error:
+        print(f"\n报告无法读取：{path.name}；{type(error).__name__}")
+        report_problems.append(f"{path.name}: UNREADABLE")
+        continue
+    print(f"\n=== {path.name} ===")
+    print(
+        "状态:", data.get("result"),
+        "已尝试连接:", data.get("connections_attempted"),
+        "待完成候选:", data.get("pending_candidates"),
+    )
+    if data.get("schema") != "vps-kit.reality-verification/v1":
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        report_problems.append(f"{path.name}: INVALID_SCHEMA")
+        continue
+    if data.get("result") != "VERIFICATION_COMPLETE" or data.get("pending_candidates") != 0:
+        report_problems.append(f"{path.name}: NOT_FINISHED")
+    if data.get("issues"):
+        print("报告级问题:")
+        print(json.dumps(data["issues"], ensure_ascii=False, indent=2))
+    for row in data.get("results", []):
+        row["planned_samples"] = data.get("samples_per_address", "?")
+        all_rows.append(row)
+
+with (reports / "candidates-lax.json").open(encoding="utf-8-sig") as f:
+    expected = {row["id"] for row in json.load(f)["candidates"]}
+observed = {row["id"] for row in all_rows}
+print("\n发现配对数:", len(expected), "已有结果配对数:", len(observed))
+missing = sorted(expected - observed)
+if missing:
+    print("缺少验证结果的配对:", json.dumps(missing, ensure_ascii=False))
+unfinished = sorted({row["id"] for row in all_rows if row.get("completed") is not True})
+unexpected = sorted(observed - expected)
+duplicates = len(all_rows) != len(observed)
+if unfinished:
+    print("已有记录但尚未完成本轮处理的配对:", json.dumps(unfinished, ensure_ascii=False))
+if unexpected or duplicates:
+    print("报告集合不一致：额外配对:", unexpected, "重复记录:", duplicates)
+if report_problems:
+    print("未完成或不可读的报告:", report_problems)
+finished = not (missing or unfinished or unexpected or duplicates or report_problems)
+print("批次处理完整性:", "COMPLETE" if finished else "INCOMPLETE")
+print("注意：COMPLETE 仅指本轮处理完成，不表示 TLS 全部通过。")
+
+priority = {
+    "CANDIDATE_PASS": 0, "REVIEW_REQUIRED": 1,
+    "INCOMPLETE": 2, "BASELINE_FAIL": 3,
+}
+all_rows.sort(key=lambda row: (
+    priority.get(row.get("status"), 9),
+    -row.get("baseline_passes", 0),
+    row.get("median_connect_tls_ms", float("inf")),
+    row["id"],
+))
+
+for group, title in (
+    ("same_asn", "当前确认的同 ASN 候选"),
+    ("nearby_institutions", "附近机构候选"),
+    (None, "未完成当前分组确认的候选"),
+):
+    if group is None:
+        selected = [row for row in all_rows if not row.get("groups")]
+    else:
+        selected = [row for row in all_rows if group in row.get("groups", [])]
+    print(f"\n=== {title}：{len(selected)} 个配对 ===")
+    print("状态\tSNI\tIPv4\tTLS通过/计划\t中位耗时ms\tHTTP")
+    for row in selected:
+        http = row.get("http", {})
+        # 取消时可能已有通过采样，但工具尚未写入 baseline_passes 汇总
+        passes = sum(sample.get("status") == "BASELINE_PASS" for sample in row.get("samples", []))
+        print(
+            f'{row["status"]}\t{row["sni"]}\t{row["address"]}\t'
+            f'{passes}/{row["planned_samples"]}\t'
+            f'{row.get("median_connect_tls_ms", "-")}\t'
+            f'{http.get("status_code", http.get("status", "-"))}'
+        )
+        if row["status"] != "CANDIDATE_PASS":
+            details = {
+                "code": row.get("code"),
+                "issues": row.get("issues", []),
+                "http_code": http.get("code"),
+                "http_hints": http.get("hints", []),
+                "redirect_host": http.get("redirect_host"),
+                "failed_samples": [
+                    sample.get("code") for sample in row.get("samples", [])
+                    if sample.get("status") != "BASELINE_PASS"
+                ],
+            }
+            print("  原因:", json.dumps(details, ensure_ascii=False))
+        if not row.get("groups"):
+            print("  发现阶段分组:", row.get("discovery_groups", []))
+PY
+```
+
+| 结果或提示 | 含义与处理 |
+|---|---|
+| `CANDIDATE_PASS` | 当前配对本轮 TLS 与 HEAD 检查通过，可进入人工比较 |
+| `REVIEW_REQUIRED` | 核对 HTTP 状态、跳转、CDN/代理头线索或 ASN 问题，不直接判为可用或不可用 |
+| `BASELINE_FAIL` | 明确的 TLS 基线失败；查看具体采样错误 |
+| `INCOMPLETE` | 证据不完整，不能判为可用 |
+| `DNS_CHANGED_REDISCOVER` | 原 IP 不在当前 DNS 中，重新发现再验证，不手改旧报告冒充同一次结果 |
+| `DNS_NONPUBLIC_OR_RESERVED_ADDRESS` | 系统 DNS 返回非公网/保留地址；本流程不自动修改 DNS |
+| `CURRENT_ADDRESSES_UNTESTED` | 域名还有未覆盖地址，已测 IP 结论不能泛化到整个域名；分批时也可能表示其他地址在别批，应结合完整报告判断 |
+| `ASN_CHANGED` | 当前 ASN 与发现阶段的同 ASN 判断不一致，需要复核 |
+
+中位耗时为 TCP 建连和 TLS 握手耗时之和的中位数，不是网页访问时间或代理吞吐量。可按具体 IP 配对比较 `www.ipam.ucla.edu` 与其他候选的成功次数、HTTP 结果和耗时。
+
+同 ASN、大学身份、短时低延迟都不单独证明长期更适合。`reality=NOT_TESTED` 和 `stability=SHORT_RUN_ONLY` 是预期标记，分别表示尚未进行实际 REALITY 客户端验收，以及仅为短时采样。附近机构身份沿用发现报告，验证时不再次查询 ROR。
+
+## 8. 下载报告回 Windows
+
+在 VPS 中记录本次目录并退出：
+
+```bash
+printf '本次工作目录：%s\n' "$WorkDir"
+printf '报告目录：%s/reports\n' "$WorkDir"
+exit
+```
+
+回到第一步保留的 PowerShell 窗口：
+
+```powershell
+$DownloadId = 'download-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' +
+    [guid]::NewGuid().ToString('N').Substring(0, 8)
+$DownloadDir = Join-Path $LocalStage $DownloadId
+New-Item -ItemType Directory -Path $DownloadDir -ErrorAction Stop | Out-Null
+
+& scp.exe -P $SshPort -r "${SshTarget}:${RemoteRun}/reports" $DownloadDir
+if ($LASTEXITCODE -ne 0) {
+    throw '报告下载失败；VPS 上的原报告仍保留'
+}
+Write-Host '报告已下载到：'
+Write-Host (Join-Path $DownloadDir 'reports')
+```
+
+目录结构：
+
+```text
+reports/
+  candidates-lax.json          完整发现结果
+  candidates-batch-001.json    第一批验证输入
+  verification-001.json        第一批验证结果
+  ...                         更多批次按编号继续
+```
+
+保留原报告、上传包及 SHA256，便于确认当时使用的源码和结果。本流程没有修改服务配置，无需恢复或重启现有服务；也不执行目录删除。
+
+## 9. 断线、窗口关闭与再次运行
+
+### 9.1 只恢复会话，不重复上传或解压
+
+如果 PowerShell 窗口已关闭，使用第一步记录的本地临时目录，读取其中的 `run-info.json`。下面只需在提示处输入该 JSON 文件的实际完整路径：
+
+```powershell
+$RunInfoPath = Read-Host '请输入本次 run-info.json 的完整路径'
+$RunInfo = Get-Content -LiteralPath $RunInfoPath -Raw | ConvertFrom-Json
+$LocalStage = $RunInfo.LocalStage
+$RemoteRun = $RunInfo.RemoteRun
+$SshPort = [int]$RunInfo.SshPort
+$SshTarget = 'root@' + $RunInfo.VpsIPv4
+Write-Host "登录后执行：cd '$RemoteRun'"
+& ssh.exe -p $SshPort $SshTarget
+```
+
+进入已记录的本次目录后，恢复 Bash 变量和源码工作目录：
+
+```bash
+WorkDir="$(pwd -P)"
+if [ "$(dirname "$WorkDir")" != /root/reality-candidate-runs ]; then
+    printf 'STOP: 请先进入已记录的本次目录。\n'
+    exit 1
+fi
+cd "$WorkDir/source" || exit 1
+```
+
+本段恢复目录的命令适用于第 3 节已经成功解压的会话；恢复后先按第 9.2 节检查是否仍有本次进程，再按下表接续，不一律跳到第 7 节。
+
+| 中断位置 | 接续方式 |
+|---|---|
+| 上传失败或解压未确认成功 | 保留目录；排查失败原因后从第 2 节创建新编号，不复用部分源码 |
+| 第 3 节完成，但尚未发现候选 | 恢复目录后执行第 3 节能力检查代码块，再执行第 4 节 |
+| 发现已结束，尚未开始验证 | 第 5 节确认报告有效且有候选，再执行第 6 节；无效/不完整报告按新编号重跑 |
+| 已开始分批验证 | 先执行第 9.2 节，再查看第 7 节；不直接重跑第 6 节 |
+| 只需下载已有报告 | 恢复 PowerShell 变量后执行第 8 节下载代码，无需再次登录或验证 |
+
+每次下载都会新建独立目录；下载失败的部分副本保留，再次执行下载代码也不会混合旧文件。若使用专用 SSH 私钥，恢复连接与下载同样使用第 1 节所述的现有 `-i` 参数。
+
+### 9.2 验证被中断或报告不完整
+
+SSH 断开不证明后台进程已停止。恢复 `$WorkDir` 后，先检查完整命令行是否仍包含本次独立目录，不启动重叠验证：
+
+```bash
+ps -ww -eo pid,etime,args | grep -F -- "$WorkDir" | grep -v '[g]rep'
+```
+
+该命令同时匹配 `python3 -B - <本次目录>` 批次父进程、使用绝对入口路径的发现进程和验证子进程；不会只在子进程存在时才显示。无匹配时通常退出码为 1，不是配置故障。若显示 `ps` 自身报错，则本次检查失败，不能按“无进程”处理。
+
+若仍有本次 Python 进程，先等待并检查报告；不要因看不到终端输出就再次启动。中断可能留下空或不完整 JSON，第 7 节会提示无法读取；取消也可能留下一个含部分采样的记录。汇总中的 `INCOMPLETE` 会保留这些情况，不能仅凭“已有结果配对数”等于发现数判定结束。
+
+确需完整重跑时，先确认前一次进程已结束，再从第 2 节生成新的唯一目录。保留前一次证据，不删除旧结果、不覆盖现役源码。该基础流程不提供断点续跑，也不自动修改已有发现报告。
+
+## 10. 完成标准与后续边界
+
+- 上传包 SHA256 校验通过，运行环境检查通过。
+- 发现报告可读，两组候选、来源问题和覆盖限制均已查看。
+- 所有计划批次均有完整报告；缺少结果和待完成项已单独识别。
+- 结果已下载保存；不能把“辅助脚本结束”当成“所有候选通过”。
+- 当前配置保持不变；本流程到候选比较为止，不切换 Target/SNI。
+
+候选最终采用仍需单独进行实际 REALITY 客户端与业务验收。本文不把短时 TLS/HEAD 检查写成长期稳定性、后量子兼容或抗封锁效果证明。

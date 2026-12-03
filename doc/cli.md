@@ -498,6 +498,81 @@ python3 -B "$kit" traffic deployment-audit --local
 | 当地路径与实际升级 | 本次未探测公共候选、未执行 VPS 安装或 P3 事务；七地区当地路径、实际 REALITY 和真实 Linux/systemd 升级仍未验证 |
 
 
+## REALITY 候选发现与验证（基础版）
+
+以下为当前本地源码新增入口，不包含在既有 a6 下载附件中。运行期仅使用 Python 标准库，沿用上文 REALITY 探针的 CPython/OpenSSL 能力要求，无需 root。使用独立源码目录运行，不覆盖现役 `/usr/local/lib/vps-kit/current`，不调用 `traffic` 部署或面板接口。
+
+### 发现候选
+
+在源码根目录运行，替换占位符；Linux 使用 `python3`，Windows 可使用 `python`。命令输出 JSON，文件写入由 shell 重定向完成；重定向会覆盖同名文件，请选择新的文件名。
+
+```bash
+python3 -B bin/vps-kit reality discover --vps-ip '<VPS公网IPv4>' > candidates.json
+```
+
+程序查询 RIPEstat 的 BGP 起源 ASN，使用 IPinfo 的公开无认证接口估计 VPS 坐标，再按半径查询 ROR 的 `education` 和 `facility` 活跃机构。优先分配大学类机构名额，取得官方站点域名；另外读取 Debian 镜像目录中的域名链接、少量带来源的既有线索及用户补充域名，重新查 Google Public DNS 的 A 记录和 RIPEstat ASN。双路交替分配域名预算。没有主机索引账户或付费 API，不枚举 ASN 网段、端口扫描、安装依赖或启动扫描器。
+
+如果已知 VPS 的准确位置，可以指定坐标跳过 IPinfo。下例坐标仅为洛杉矶市区近似示例，不代表某台 VPS 的机房位置：
+
+```bash
+python3 -B bin/vps-kit reality discover --vps-ip '<VPS公网IPv4>' \
+  --latitude 34.05 --longitude -118.24 --radius-km 100 \
+  --institution-pages 3 --max-domains 40 \
+  --domain www.ipam.ucla.edu > candidates-lax.json
+```
+
+| 参数 | 默认值与边界 |
+|---|---|
+| `--vps-ip` | 必填；只接受公网 IPv4，拒绝私网、保留地址和组播 |
+| `--latitude` / `--longitude` | 必须成对；提供后不调用 IPinfo |
+| `--radius-km` | 默认 100，范围 1–500；指机构与搜索中心距离，不是服务器网络距离 |
+| `--institution-pages` | 每类默认 3 页，范围 1–5；education/facility 各查询，每页最多 20 条；超出范围显式标记 `truncated` |
+| `--max-domains` | 默认 40，范围 1–100；每个域名最多查 4 个 IPv4；额外地址、域名计入未覆盖项 |
+| `--domain` | 可重复，显式域名优先进入预算；仍须匹配同 ASN 或已发现机构才进入候选组 |
+| `--timeout` | 默认 5，范围 0.1–30 秒；单次连接/读取的超时，不覆盖操作系统 DNS 等待 |
+
+顶层 `groups.same_asn` 和 `groups.nearby_institutions` 保存候选 ID，对应 `candidates` 中的完整记录；同一候选可同时属于两组。记录包含域名、固定 IPv4、端口 443、来源、观测时间、ASN 和机构身份。`not_matched` 保留已解析但未匹配分组的配对。与输入 VPS IPv4 相同的地址以 `SELF_TARGET_ADDRESS` 排除，验证导入也拒绝该配对，避免把当前入口自身当作回落目标；这不覆盖该主机未知的其他地址。`nearby_institutions` 仅表示机构地址位于半径内，`server_location=NOT_VERIFIED`；学校可能将网站托管在外地或 CDN。
+
+同 ASN 发现仅覆盖已收集的域名，不是该 ASN 的完整网站清单；返回空组是有效结果，不表示该 ASN 没有网站。内置社区线索没有优先安全等级，域名和 ASN 每次重新查询，域名是否运营、是否涉及 CDN 留给验证阶段；程序不会把列表过往记录当作当前可用性。ROR 仅选 education/facility，未覆盖所有独立研究组织；机构类型和维护背景均不证明目标的可用率。
+
+所有远端请求均为 GET，最多 256 次，每次响应最多 2 MiB，禁止自动重定向，无自动重试。读取失败写入 `issues`，尽可能保留已获取的候选；查询 VPS ASN 失败则停止。`DISCOVERY_COMPLETE` 仅表示本次有限流程完成，`DISCOVERY_PARTIAL` 表示存在失败或不完整项，均不是 TLS 通过。页数、域名限额和地址限额见 `coverage`。退出码：0 为有限发现完成，1 为部分结果，2 为输入、必要数据源或环境错误，130 为取消。即使退出码为 1，符合 schema 的部分报告仍可交给验证命令。
+
+输入的 VPS IPv4 会交给 RIPEstat，未指定坐标时也会交给 IPinfo；候选域名交给 Google Public DNS，坐标范围交给 ROR。全部接口无需本工具持有凭据，但服务方可能限流、修改接口或不可用。当前进程忽略环境 HTTP 代理；透明代理/TUN、系统路由仍可能影响执行。无缓存写入，重复运行会重新查询。
+
+### 在 VPS 上验证
+
+把当前源码和发现报告放到目标 VPS 的独立工作目录，执行：
+
+```bash
+python3 -B bin/vps-kit reality verify --from-discovery candidates.json \
+  --samples 3 --max-candidates 20 --timeout 5 > verification.json
+```
+
+无需安装/替换 Xray，不读取其密钥或现有配置。程序不能仅凭输入 IP 证明当前执行主机就是对应 VPS，报告会明确写出 `vantage=EXECUTING_HOST_NOT_ATTESTED_AS_VPS`；从本机运行的延迟不得当作 VPS 的延迟。
+
+导入时先完整校验候选 JSON（最大 2 MiB、400 个配对），拒绝非法名称、非公网 IPv4、非 443 端口和未知分组；不会先连接前半部分再发现后半部分非法。默认最多验证 20 个配对，可用 `--max-candidates 1–40` 调整；省略项记录为 pending。每个配对按 `--samples 1–5` 计划独立采样，默认 3 次；这不是遇到错误后自动追加的重试。
+
+每个候选先使用执行主机的系统 DNS 刷新 IPv4，并重新查询 ASN。原地址已不在当前 DNS 中则记录 `DNS_CHANGED_REDISCOVER`，不连接旧 IP，也不静默改测新 IP；重新执行发现后再测。系统 DNS 返回私网/保留地址（包括部分代理的 Fake-IP）时返回 `DNS_NONPUBLIC_OR_RESERVED_ADDRESS`，不会连接该地址或自动绕过系统 DNS；应在目标 VPS 的真实 DNS 环境验证。域名其他未测试的当前地址明确列为未覆盖，结果不能泛化到整个域名。ASN 改变会重新分组；机构身份来自导入的发现报告，不声称现场再次核对 ROR。
+
+通过固定 IPv4 连接、保留原域名作为 SNI，复用既有 TLS 1.3/X25519/H2/可信证书 SAN 基线。所有计划采样都通过后，再发一次独立的 HTTPS `HEAD /`，ALPN 为 HTTP/1.1；只读最多 32 KiB 响应头，不下载正文、不跟随重定向。HTTP 405 等响应保留为需复核，不退回大文件 GET。仅记录跳转主机，不记录 Location 的路径、查询参数或 Cookie。
+
+| 结果 | 含义 |
+|---|---|
+| `CANDIDATE_PASS` | 此配对本轮计划 TLS 采样全部通过、HTTP HEAD 为 2xx，且未发现当前检测范围内的需复核提示 |
+| `REVIEW_REQUIRED` | HTTP 跳转/错误/未完成，代理/CDN 响应头线索，或 ASN 变化/查询问题等，需要人工核对 |
+| `BASELINE_FAIL` | 至少一次明确的 TLS 基线失败，详见每次采样 |
+| `INCOMPLETE` | DNS 变化、连接失败、超时等，缺少完整证据 |
+
+Cloudflare/Via 响应头只是线索，不单独证明 CDN 架构；没有这些头也不证明非 CDN。两组结果各按状态、通过次数及 TCP+TLS 耗时中位数排序，保留最大耗时；不伪造综合安全分数。`CANDIDATE_PASS` 不证明完整 HTTP/2 请求、后量子模式、实际 REALITY 客户端、抗封锁效果或长期稳定性，`stability=SHORT_RUN_ONLY`、`reality=NOT_TESTED` 始终保留。
+
+最多 40 个配对 ×（5 次 TLS + 1 次 HEAD），即 240 次候选连接；公开 ASN 查询另计。验证只覆盖 IPv4，IPv6 可继续使用现有 `reality probe` 单独检查。退出码 0 表示本次输入全部配对通过且无未覆盖/数据源问题；1 表示有需复核、失败或未完成项；2 表示输入/环境错误；130 表示取消并保留已获取结果。任一退出码都不代表已部署或修改配置。
+
+### 数据契约与验证入口
+
+发现报告 schema 为 `vps-kit.reality-candidates/v1`，验证报告为 `vps-kit.reality-verification/v1`；保存 stdout 即可在主机间传递。原 `reality probe` 的 schema 和行为保持不变。新代码随既有 Python 文件打包规则进入本地离线包，未修改程序版本、发行标签或线上附件。
+
+离线回归：`python -B tests/run.py test_reality_discovery.py`；真实本机 TLS/HEAD 回环：`python -B tests/reality_loopback.py`。测试不代替从用户 VPS 的验收。实现依据：[RIPEstat](https://stat.ripe.net/docs/data-api/api-endpoints/network-info)、[ROR API](https://ror.readme.io/docs/rest-api)、[ROR 数据结构](https://ror.readme.io/docs/ror-data-structure)、[Debian 镜像目录](https://www.debian.org/mirror/list)、[Xray REALITY](https://xtls.github.io/config/transports/reality.html)。
+
 ## 使用与证据边界
 
 配置与字段规则见 [P1 契约](p1-contract.md)，月日历、控制及执行规则见 [P2 契约](p2-contract.md)，安装、r2 接管和回退见 [P3 契约](p3-contract.md)，固定周期与 VMRack 接管见 [扩展契约](vmrack-contract.md)。历史契约中的阶段号、版本和样例包名称按其原有时间点理解，当前公开准备变化见 [变更记录](../CHANGELOG.md)。

@@ -3,7 +3,7 @@
 `vps-kit` 是给 Linux VPS 维护者使用的命令行工具集，目前有两项工具：
 
 1. **`traffic`：3X-UI 流量重置与调度管理。** 按指定账期重置本机面板中一个 VLESS 入站及其客户端计数，提供配置校验、执行记录、暂停恢复、安装升级和已知旧脚本迁移。
-2. **`reality probe`：REALITY 候选 Target/SNI 探测。** 检查指定连接目标与服务器名称的组合是否满足 TLS 基线，帮助筛选需要进一步实测的候选。
+2. **`reality`：REALITY 候选发现与验证。** `discover` 通过公开数据查找同 ASN、附近机构候选；`verify` 在执行主机验证 DNS/ASN、TLS 和 HTTP；原 `probe` 保留指定 Target/SNI 的 TLS 基线探测。
 
 仓库包含 Python 源码、合成测试、离线打包工具和操作文档。它不安装或升级 3X-UI/Xray，不创建代理节点，也不修改服务商的流量账单；流量重置操作的对象是 **3X-UI 面板计数**。
 
@@ -108,6 +108,8 @@ python -B bin/vps-kit traffic anchor --local-time '2026-11-16 10:05:00' --timezo
 输出应包含 `anchor_utc=2026-11-16T02:05:00Z`、`authorization=NOT_GRANTED`。第三台的 v2 `schedule` 示例、首期规则和配额效力见 [需求补充](doc/vmrack-contract.md#第三台-vps-需求补充2026-11-04)。历史 1000/500/500 GiB 仍是预算候选，名称确认不等于实际配额验证。此条目使用原生固定周期；未知旧脚本不能自动迁移。
 
 ## 使用 REALITY 探针
+
+本地源码另提供 `reality discover` 与 `reality verify`：输入 VPS IPv4，通过免费公开数据分别发现同 ASN、附近大学/研究设施的候选，再在 VPS 上验证。保留原有 `probe` 行为，不自动修改代理配置；新命令尚未发布到 a6 附件。完整流程、范围预算和退出码见 [候选发现与验证](doc/cli.md#reality-候选发现与验证基础版)。
 
 Target 是实际连接的 `域名:端口` 或 `IP:端口`；SNI 是 TLS 握手中的服务器名称。两者应成对测试，不能把某个域名的成功结果套到另一个 IP。
 
