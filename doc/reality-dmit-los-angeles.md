@@ -1,31 +1,66 @@
 # DMIT Los Angeles：REALITY 候选发现与验证操作手册
 
-适用日期：2026-12-03。适用于含 `reality discover` / `reality verify` 的当前源码；既有 a6 发行附件不包含这两个入口。本文是操作步骤，不是该 VPS 已运行成功的验收记录。参数和数据契约以 [CLI 参考](cli.md#reality-候选发现与验证基础版)为准。
+适用日期：2026-12-03。本手册固定使用提交 `3b3ef442613d88977e1b5cdcae5b19fc4e8bc673` 导出的源码包，包含 `reality discover` / `reality verify`；既有 a6 发行附件不包含这两个入口。本文是操作步骤，不是该 VPS 已运行成功的验收记录。参数和数据契约以 [CLI 参考](cli.md#reality-候选发现与验证基础版)为准。
 
 ## 1. 范围与前提
 
-本流程从 Windows 上传当前源码，在 DMIT Los Angeles VPS 的独立目录中发现并验证候选，最后下载报告。
+本流程从 Windows 上传已生成的固定源码包，在 DMIT Los Angeles VPS 的独立目录中发现并验证候选，最后下载报告。不再读取工作区源码进行打包，也不重新生成校验文件。
 
-- 默认使用 root 和 Bash；Windows 使用 PowerShell，已有 `tar.exe`、`ssh.exe`、`scp.exe`。
+- 默认使用 root 和 Bash；Windows 使用 PowerShell，已有 `ssh.exe`、`scp.exe`，不需要在 Windows 打包或解压。
 - VPS 已有 CPython 3.11+、OpenSSL 3、系统 CA 信任证书，以及 `tar`、`sha256sum`。先检查能力，失败时停止，不自动安装或替换依赖。
 - 采用已有 SSH 认证方式。非默认 SSH 端口在第一步填写；若使用专用私钥，在各 `ssh.exe` / `scp.exe` 调用中使用现有的 `-i` 参数，不把私钥放进源码包。
-- 源码包取自当前磁盘，包含尚未提交的源码改动。打包时避免同时编辑源码。不上传 `.git`、测试报告或现役配置。
+- 源码包由指定提交的 `git archive` 生成，包含该提交的源码、测试和文档，不含 `.git` 或工作区未提交的 `traffic` 源码、测试、调度说明及混合文档改动。包中保留该提交已有的 `traffic` 基线代码，但本流程不执行它的操作命令。
 - 不执行 `pip install`、`traffic` 动作、systemd 操作、面板 API 调用或 Target/SNI 切换。
 - 不覆盖现役 `/usr/local/lib/vps-kit/current`，不改动 3X-UI、Xray、DNS、SSH、防火墙或订阅配置。
-- 新增文件仅为 Windows 临时目录中的上传包/下载报告，以及 VPS 的 `/root/reality-candidate-runs/<本次唯一编号>/`。
+- 原始源码包和校验文件保持不变。新增文件仅为 Windows 临时目录中的本次参数/下载报告，以及 VPS 的 `/root/reality-candidate-runs/<本次唯一编号>/`。
 
 发现阶段访问公开数据源，验证阶段向候选发送 TCP/TLS 和有限 HTTP HEAD 请求。它们会使用 VPS 的现有网络路径；透明代理、TUN 和系统路由仍可能影响结果。工具不验证执行主机确实拥有输入的 VPS IP，因此应确认 SSH 登录的是目标 DMIT Los Angeles 主机。
 
-## 2. Windows：打包、上传并登录 VPS
+## 2. Windows：选择现成文件、校验、上传并登录 VPS
 
-在 **vps-kit 仓库根目录**打开 PowerShell。以下脚本使用当前目录作为源码根目录，询问 VPS 公网 IPv4；如 SSH 端口不是 22，先修改 `$SshPort`。
+使用已经生成的两个文件，保持文件名不变并放在同一目录：
+
+| 项目 | 固定值 |
+|---|---|
+| 源码提交 | `3b3ef442613d88977e1b5cdcae5b19fc4e8bc673` |
+| 本机默认目录（相对仓库根目录） | `.tmp/local/reality-source-package/3b3ef44/` |
+| 源码包 | `source.tar.gz`，484,474 字节 |
+| 校验文件 | `source.tar.gz.sha256`，ASCII 编码、LF 换行 |
+| 源码包 SHA256 | `cd7d54a02630a0d4abf1cb4b19323b367b3eaa5f037761bc95be7508c6f90b03` |
+
+在 **vps-kit 仓库根目录**打开 PowerShell，输入包目录时直接回车即可使用默认目录；如果已将两个文件移到其他位置，可以在任意目录打开 PowerShell并输入包目录的完整路径。不要输入压缩包文件本身的路径。如 SSH 端口不是 22，先修改 `$SshPort`。
+
+脚本先检查固定 SHA256 和原校验文件内容，任何不匹配都停止，不会用现有文件重新计算并覆盖校验清单。文件缺失时应找回这两个既有制品，不执行工作区打包命令。
+
+**本手册在源码包生成后更新；源码包内同名手册保留提交时的旧版本。请以本文件的固定包上传步骤为准，不执行包内旧版手册的重新打包步骤。无需重建源码包。**
 
 保留这个 PowerShell 窗口，最后下载报告时复用变量。脚本不改变 Git 状态，不提交或发布源码。
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-$Repo = (Get-Location).Path
 $SshPort = 22
+$SourceCommit = '3b3ef442613d88977e1b5cdcae5b19fc4e8bc673'
+$ExpectedSha256 = 'cd7d54a02630a0d4abf1cb4b19323b367b3eaa5f037761bc95be7508c6f90b03'
+
+$PackageDir = (Read-Host '请输入源码包所在目录；仓库根目录下直接回车使用默认路径').Trim()
+if ([string]::IsNullOrWhiteSpace($PackageDir)) {
+    $PackageDir = Join-Path (Get-Location).Path '.tmp/local/reality-source-package/3b3ef44'
+}
+$PackageDir = (Resolve-Path -LiteralPath $PackageDir -ErrorAction Stop).Path
+$Archive = Join-Path $PackageDir 'source.tar.gz'
+$Checksum = Join-Path $PackageDir 'source.tar.gz.sha256'
+foreach ($PackageFile in @($Archive, $Checksum)) {
+    if (-not (Test-Path -LiteralPath $PackageFile -PathType Leaf)) {
+        throw "缺少现成文件：$PackageFile；请找回指定制品，不要从工作区重打包"
+    }
+}
+$ArchiveHash = (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($ArchiveHash -ne $ExpectedSha256) { throw '源码包 SHA256 与固定提交制品不符，停止上传' }
+$ChecksumText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($Checksum))
+if ($ChecksumText -cne "$ExpectedSha256  source.tar.gz`n") {
+    throw '校验文件内容或 LF 换行不符，请使用原始校验文件，停止上传'
+}
+Write-Host "固定源码包校验通过：$SourceCommit"
 
 $VpsAddress = [System.Net.IPAddress]::Parse(
     (Read-Host '请输入 DMIT Los Angeles VPS 的公网 IPv4').Trim()
@@ -36,39 +71,16 @@ if ($VpsAddress.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwo
 $VpsIPv4 = $VpsAddress.ToString()
 $SshTarget = "root@$VpsIPv4"
 
-Get-Command tar.exe, ssh.exe, scp.exe -ErrorAction Stop | Out-Null
-foreach ($RelativePath in @(
-    'bin/vps-kit',
-    'src/vps_kit/reality/discovery.py',
-    'src/vps_kit/reality/verification.py'
-)) {
-    if (-not (Test-Path -LiteralPath (Join-Path $Repo $RelativePath))) {
-        throw "缺少 $RelativePath；请确认当前目录是包含新功能的源码根目录"
-    }
-}
+Get-Command ssh.exe, scp.exe -ErrorAction Stop | Out-Null
 
 $RunId = 'lax-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' +
     [guid]::NewGuid().ToString('N').Substring(0, 8)
 $LocalStage = Join-Path ([System.IO.Path]::GetTempPath()) "reality-$RunId"
 New-Item -ItemType Directory -Path $LocalStage | Out-Null
 
-$Archive = Join-Path $LocalStage 'source.tar.gz'
-$Checksum = Join-Path $LocalStage 'source.tar.gz.sha256'
 $InputFile = Join-Path $LocalStage 'vps-ip.txt'
 $RemoteRun = "/root/reality-candidate-runs/$RunId"
 
-& tar.exe -czf $Archive `
-    --exclude=__pycache__ `
-    --exclude='*.pyc' `
-    -C $Repo `
-    bin src pyproject.toml README.md LICENSE
-if ($LASTEXITCODE -ne 0) { throw '源码打包失败' }
-
-$ArchiveHash = (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash.ToLowerInvariant()
-# 校验清单必须使用 LF；Windows 默认 CRLF 会让部分 sha256sum 将 CR 当作文件名字符
-[System.IO.File]::WriteAllText(
-    $Checksum, "$ArchiveHash  source.tar.gz`n", [System.Text.Encoding]::ASCII
-)
 $VpsIPv4 | Set-Content -LiteralPath $InputFile -Encoding ascii
 
 # 保存非凭据参数，PowerShell 窗口关闭后仍可恢复下载入口
@@ -78,6 +90,9 @@ $VpsIPv4 | Set-Content -LiteralPath $InputFile -Encoding ascii
     SshPort = $SshPort
     RemoteRun = $RemoteRun
     LocalStage = $LocalStage
+    PackageDir = $PackageDir
+    SourceCommit = $SourceCommit
+    ArchiveSha256 = $ArchiveHash
 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $LocalStage 'run-info.json') -Encoding utf8
 
 Write-Host "本地文件目录（请记录，失败后也可恢复参数）：$LocalStage"
@@ -98,7 +113,7 @@ Write-Host '请记录上述目录，再进入 VPS。'
 
 登录后，复制执行刚打印的 `cd '/root/reality-candidate-runs/…'`。不要切到现役 vps-kit 的安装目录。
 
-上传失败时，原有配置不受影响；本次目录可能只包含部分文件。先排查 SSH/上传问题，保留该目录，不继续解压或运行。
+上传的是现成的 `source.tar.gz`、原始 `source.tar.gz.sha256`，以及本次新建的 `vps-ip.txt`；不会上传本地未提交的源码或配置。上传失败时，原有配置不受影响；本次目录可能只包含部分文件。先排查 SSH/上传问题，保留该目录，不继续解压或运行。
 
 ## 3. VPS：校验、解压和能力检查
 
@@ -118,7 +133,7 @@ tar -xzf "$WorkDir/source.tar.gz" -C "$WorkDir/source" || exit 1
 cd "$WorkDir/source" || exit 1
 ```
 
-必须看到 `source.tar.gz: OK`，且没有解压错误。若目录已存在，先确认是否已执行过本步，不重复解压或覆盖文件。
+必须看到 `source.tar.gz: OK`，且没有解压错误。校验失败就停止，不修改校验文件来匹配错误的包。若目录已存在，先确认是否已执行过本步，不重复解压或覆盖文件。包内 `bin/`、`src/`、`doc/` 等目录直接解压到本次 `source/` 下，没有额外的顶层目录。
 
 ```bash
 cat /etc/os-release
@@ -491,7 +506,7 @@ reports/
   ...                         更多批次按编号继续
 ```
 
-保留原报告、上传包及 SHA256，便于确认当时使用的源码和结果。本流程没有修改服务配置，无需恢复或重启现有服务；也不执行目录删除。
+保留原报告、固定源码包、原始 SHA256 文件及 `run-info.json`，便于确认当时使用的提交和结果。本流程没有修改服务配置，无需恢复或重启现有服务；也不执行目录删除。
 
 ## 9. 断线、窗口关闭与再次运行
 
@@ -525,7 +540,7 @@ cd "$WorkDir/source" || exit 1
 
 | 中断位置 | 接续方式 |
 |---|---|
-| 上传失败或解压未确认成功 | 保留目录；排查失败原因后从第 2 节创建新编号，不复用部分源码 |
+| 上传失败或解压未确认成功 | 保留目录；排查失败原因后从第 2 节使用同一固定包创建新编号，不复用部分源码 |
 | 第 3 节完成，但尚未发现候选 | 恢复目录后执行第 3 节能力检查代码块，再执行第 4 节 |
 | 发现已结束，尚未开始验证 | 第 5 节确认报告有效且有候选，再执行第 6 节；无效/不完整报告按新编号重跑 |
 | 已开始分批验证 | 先执行第 9.2 节，再查看第 7 节；不直接重跑第 6 节 |
@@ -545,11 +560,11 @@ ps -ww -eo pid,etime,args | grep -F -- "$WorkDir" | grep -v '[g]rep'
 
 若仍有本次 Python 进程，先等待并检查报告；不要因看不到终端输出就再次启动。中断可能留下空或不完整 JSON，第 7 节会提示无法读取；取消也可能留下一个含部分采样的记录。汇总中的 `INCOMPLETE` 会保留这些情况，不能仅凭“已有结果配对数”等于发现数判定结束。
 
-确需完整重跑时，先确认前一次进程已结束，再从第 2 节生成新的唯一目录。保留前一次证据，不删除旧结果、不覆盖现役源码。该基础流程不提供断点续跑，也不自动修改已有发现报告。
+确需完整重跑时，先确认前一次进程已结束，再从第 2 节使用同一固定源码包生成新的唯一目录，不从工作区重新打包。保留前一次证据，不删除旧结果、不覆盖现役源码。该基础流程不提供断点续跑，也不自动修改已有发现报告。
 
 ## 10. 完成标准与后续边界
 
-- 上传包 SHA256 校验通过，运行环境检查通过。
+- Windows 固定摘要和原校验文件检查通过，VPS 上传包 SHA256 校验通过，运行环境检查通过。
 - 发现报告可读，两组候选、来源问题和覆盖限制均已查看。
 - 所有计划批次均有完整报告；缺少结果和待完成项已单独识别。
 - 结果已下载保存；不能把“辅助脚本结束”当成“所有候选通过”。

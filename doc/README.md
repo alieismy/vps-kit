@@ -10,7 +10,7 @@
 |---|---|
 | [3X-UI 3.11.0 适配说明](3x-ui-3.11.0-compatibility.md) | 本次上游核对、兼容边界与新增运行验收待办 |
 | [CLI 参考](cli.md) | 所有已实现动作、参数入口及副作用 |
-| [DMIT Los Angeles REALITY 候选操作手册](reality-dmit-los-angeles.md) | 上传当前源码到独立目录、发现同 ASN/附近机构候选、分批验证、查看与下载报告；保持现役配置不变 |
+| [DMIT Los Angeles REALITY 候选操作手册](reality-dmit-los-angeles.md) | 上传固定提交源码包到独立目录、核对 SHA256、发现候选、分批验证、查看与下载报告；保持现役配置不变 |
 | [VPS 安装与七地区人工复验](cli.md#vps-安装与七地区人工复验) | `v0.5.0a3` 独立安装、升级、候选 Target/SNI、TLS/HTTP/REALITY 分步复验；美国出口历史测量与当地待验证状态分开记录 |
 | [开发与贡献](../CONTRIBUTING.md) | 环境、离线回归、curl 回环与贡献边界 |
 | [安全报告](../SECURITY.md) | 漏洞报告及最小材料要求 |
