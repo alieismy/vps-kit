@@ -15,7 +15,7 @@ from .panel_http import LocalPanelReader, token_file
 from .panel_write import LocalPanelSession
 from .units import render
 
-ACTIONS = ("anchor", "calendar", "units", "plan", "prepare", "apply", "cancel", "check", "audit", "pause", "resume", "remove", "resolve", "execute")
+ACTIONS = ("anchor", "calendar", "units", "plan", "advance-plan", "export-config", "prepare", "apply", "cancel", "check", "audit", "pause", "resume", "remove", "resolve", "execute")
 
 
 def add_arguments(actions):
@@ -24,6 +24,7 @@ def add_arguments(actions):
         if name == 'anchor':
             p.add_argument('--local-time',required=True)
             p.add_argument('--timezone',required=True)
+            p.add_argument('--interval-days', type=int, default=30)
             continue
         if name in ("calendar", "units", "plan"):
             p.add_argument("--config", required=True)
@@ -33,7 +34,14 @@ def add_arguments(actions):
             p.add_argument("--activation", choices=("paused", "enabled"), required=True)
             p.add_argument("--attestations", required=True)
             p.add_argument("--save", required=True)
-        elif name in ("prepare", "apply", "cancel"):
+        elif name == 'apply':
+            modes = p.add_mutually_exclusive_group(required=True)
+            modes.add_argument('--plan')
+            modes.add_argument('--preflight-plan')
+            p.add_argument('--expect-sha256')
+            p.add_argument('--expect-preflight-sha256')
+            p.add_argument('--display-timezone')
+        elif name in ("prepare", "cancel"):
             p.add_argument("--plan", required=True)
             p.add_argument("--expect-sha256", required=True)
         elif name not in ("calendar", "units"):
@@ -42,6 +50,12 @@ def add_arguments(actions):
             p.add_argument("--skip-to")
         elif name == "resolve":
             p.add_argument("--evidence", required=True)
+        elif name == 'advance-plan':
+            p.add_argument('--evidence', required=True)
+            p.add_argument('--attestations', required=True)
+            p.add_argument('--save', required=True)
+        elif name == 'export-config':
+            p.add_argument('--save', required=True)
 
 
 def audit(control):
@@ -59,6 +73,7 @@ def audit(control):
         reason = 'MISSED_BOUNDARY_REVIEW_REQUIRED'
     eligibility = ('BLOCKED' if reason else 'IN_WINDOW' if due and now >= due else 'FUTURE')
     completed = max((p for p,s in control.ledgers.items() if s['completed_at']), default=None)
+    advances = [t for t in control.transitions if t['reason'] == 'schedule-advance']
     return {"result": "CONTROL_CONTRACT_VALID", "task_id": control.maintenance["task_id"],
             'schedule_kind': calendar.get('schedule_kind'),
             'next_wakeup_utc': calendar.get('next_wakeup_utc'),
@@ -68,6 +83,10 @@ def audit(control):
             'eligibility_reason': reason, 'eligibility_scope': 'CONTROL_AND_TIME_ONLY',
             'last_completed_period': completed,
             'last_completed_boundary_utc': control.ledgers[completed]['boundary_utc'] if completed is not None else None,
+            'schedule_advance_count': len(advances),
+            'last_schedule_advance': ({k: advances[-1][k] for k in
+                                      ('operation_id', 'from_revision', 'to_revision', 'next_period_id',
+                                       'old_next_boundary_utc', 'effective_boundary_utc')} if advances else None),
             "revision": control.owner["active_revision"] if control.owner else None,
             "owner_status": control.owner["status"] if control.owner else "NOT_REGISTERED",
             "control_head_sha256": control.view.head, "events": len(control.view.events),
@@ -83,8 +102,13 @@ def audit(control):
 def run(args):
     if args.action == 'anchor':
         from .calendar import anchor_from_local
+        from .contracts import MAX_INT, integer
+        seconds = integer(args.interval_days, 'CONFIG_INTERVAL', 1, MAX_INT // 86400) * 86400
         return {'result':'ANCHOR_CONVERTED','anchor_utc':anchor_from_local(args.local_time,args.timezone),
-                'interval_seconds':2592000,'script_writes':0,'authorization':'NOT_GRANTED'}
+                'interval_seconds':seconds,'script_writes':0,'authorization':'NOT_GRANTED'}
+    if args.action == 'apply':
+        require(args.plan and args.expect_sha256 and not args.preflight_plan and not args.expect_preflight_sha256 and not args.display_timezone,
+                'CLI_APPLY_MODES')
     if args.action in ("calendar", "units"):
         cfg = parse_config(read_file(args.config))
         return ({"result": "CALENDAR_PREVIEW", **preview(cfg, datetime.now(timezone.utc)), "script_writes": 0}
@@ -131,6 +155,26 @@ def run(args):
         require(journal.load().head == control.view.head, "READONLY_CONTROL_CHANGED")
         return result
     require(control.owner and control.owner["task_id"] == args.task, "TASK_CONFIRMATION_MISMATCH")
+    if args.action == 'export-config':
+        control.ready()
+        binding_guard(control.config)
+        require(journal.load().head == control.view.head, 'READONLY_CONTROL_CHANGED')
+        save_plan(args.save, control.config.data)
+        return {'result': 'CONFIG_EXPORTED', 'task_id': args.task, 'revision': control.config.data['revision'],
+                'config_sha256': control.config.fingerprint, 'control_head_sha256': control.view.head,
+                'managed_file_writes': 0, 'post_requests': 0}
+    if args.action == 'advance-plan':
+        confirmation = json_load(read_file(args.evidence, protected=True))
+        from .advance import evidence
+        require(evidence(confirmation)['task_id'] == args.task, 'TASK_CONFIRMATION_MISMATCH')
+        p = manager.advance_plan(confirmation, json_load(read_file(args.attestations, protected=True)))
+        require(journal.load().head == p['base_head'], 'READONLY_CONTROL_CHANGED')
+        save_plan(args.save, p)
+        return {'result': 'ADVANCE_PLAN_SAVED', 'sha256': p['sha256'], 'activation': p['activation'],
+                'old_next_boundary_utc': p['old_next_boundary_utc'],
+                'effective_boundary_utc': p['effective_boundary_utc'], 'next_period_id': p['next_period_id'],
+                'calendar': p['calendar'], 'timer_changed': False, 'post_requests': 0,
+                'current_usage': 'PRESERVED', 'next_action': 'PREPARE_THEN_APPLY'}
     if args.action == "check":
         control.ready()
         before_wall, before_mono, synced = clock.sample()

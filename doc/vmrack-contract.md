@@ -27,6 +27,10 @@
 
 `anchor_utc`、`first_boundary_utc` 使用 `YYYY-MM-DDTHH:MM:SSZ` 整秒格式；首期必须为 `A+n×2592000`，n≥0。锚点前无前一业务边界，下一业务边界为锚点；历史分析可以反推负序号，执行授权不可以。只有固定 30 天获支持，不接受 30 秒等实验缩放。锚点不会随成功时间或重启移动。
 
+VMRack 按流量计费的 VPS 自购买或续费日起，每 30 天重置流量包。a7 按接管记录的 `source_kind` 识别原 VMRack 任务，后续修订须保持 `fixed-interval`、`interval_seconds=2592000` 和证据中的 `provider_anchor_utc`。首期还须满足接管时记录的 `minimum_boundary_utc`。仅有原生配置时，操作者须依据实例的 `traffic.reset_at` 核对 UTC 锚点并明确配置固定 30 天周期。VMISS 的 Toronto 月历任务沿用自身的商家确认。[官方流量计费规则](https://www.vmrack.net/zh-CN/docs/vps/billing) · [官方实例字段](https://www.vmrack.net/zh-CN/developer/cloud-vps/cloud-vps-detail)
+
+若旧程序曾把已接管的 VMRack 任务改成月历，修复版仍可审计历史。`audit` 会给出 `eligibility=BLOCKED` 和原因 `VMRACK_FIXED_30_DAY_REQUIRED`。先核对原锚点、接管下界和旧授权。旧授权仍在未来且其他维护条件满足时，可用普通 `plan → prepare → apply` 选择 `--activation paused`，只修订日历，保留当前周期编号。新边界须落在原网格上，并且等于或晚于旧授权。核对后再单独 `resume`。已到期或账本未决时应先审计处置。
+
 本地时间转换是离线命令，无文件写入、无 API，也不授予重置资格：
 
 ```powershell

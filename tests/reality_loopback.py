@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 root = Path(__file__).resolve().parents[1]
@@ -18,6 +19,7 @@ sys.path.insert(0, str(root / "tests/reality"))
 from tls_material import CA_CERT, CN_ONLY_CERT, EXPIRED_CERT, SERVER_CERT, SERVER_KEY
 from vps_kit.reality.inputs import Candidate
 from vps_kit.reality.probe import create_context, probe_address
+from vps_kit.reality.verification import http_headers
 
 
 def guard(event, args):
@@ -32,13 +34,16 @@ def guard(event, args):
 class OneConnectionServer:
     """每个用例只接受一个连接，线程和套接字均在退出时关闭。"""
 
-    def __init__(self, context, host="127.0.0.1"):
+    http_requests = 0
+
+    def __init__(self, context, host="127.0.0.1", http_response=None):
         self.context = context
         self.host = host
         self.sni = []
         self.application_bytes = b""
         self.error = None
         self.peer_closed = None
+        self.http_response = http_response
         self.context.set_servername_callback(lambda _socket, name, _context: self.sni.append(name))
 
     def __enter__(self):
@@ -62,7 +67,16 @@ class OneConnectionServer:
             with connection:
                 connection.settimeout(4)
                 with self.context.wrap_socket(connection, server_side=True) as tls:
-                    self.application_bytes = tls.recv(1)
+                    if self.http_response is None:
+                        self.application_bytes = tls.recv(1)
+                    else:
+                        while b'\r\n\r\n' not in self.application_bytes:
+                            chunk = tls.recv(1024)
+                            if not chunk or len(self.application_bytes) > 8192:
+                                raise AssertionError('HTTP request incomplete or too large')
+                            self.application_bytes += chunk
+                        OneConnectionServer.http_requests += 1
+                        tls.sendall(self.http_response)
         except ssl.SSLError:
             # 拒绝错误证书、协议或曲线是负向用例的预期结果。
             pass
@@ -129,6 +143,21 @@ class RealityLoopbackTests(unittest.TestCase):
         self.assertEqual(result["alpn"], "h2")
         self.assertEqual(result["connected_ip"], "127.0.0.1")
         self.assertEqual(server.sni, ["cover.example"])
+
+    def test_verify_http_uses_matching_sni_host_and_head(self):
+        context = create_context()
+        context.load_verify_locations(cadata=CA_CERT)
+        context.set_alpn_protocols(['http/1.1'])
+        with OneConnectionServer(self.server_context(alpn=('http/1.1',)),
+                                 http_response=b'HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n') as server:
+            # 测试只放行回环地址，生产路径的公网限制由离线负向测试覆盖。
+            with patch('vps_kit.reality.verification.public_ipv4', return_value='127.0.0.1'):
+                result = http_headers('cover.example', '127.0.0.1', 2, context, port=server.port)
+        self.assertEqual(result['status_code'], 200)
+        self.assertEqual(result['disposition'], 'OK')
+        self.assertEqual(server.sni, ['cover.example'])
+        self.assertIn(b'Host: cover.example\r\n', server.application_bytes)
+        self.assertTrue(server.application_bytes.startswith(b'HEAD / HTTP/1.1\r\n'))
 
     def test_single_label_wildcard_passes(self):
         result, _ = self.check_pair(name="one.example.test")
@@ -273,7 +302,7 @@ def main():
         "openssl": ssl.OPENSSL_VERSION,
         "evidence": "SYNTHETIC_TLS_LOOPBACK_ONLY",
         "public_connections": 0,
-        "http_requests": 0,
+        "http_requests": OneConnectionServer.http_requests,
         "reality_xray_integration": "NOT_TESTED",
     }, sort_keys=True))
     return 0 if result.wasSuccessful() else 1

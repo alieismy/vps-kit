@@ -103,13 +103,23 @@ def curl_arguments(panel, method):
 
 class LocalPanelReader:
     def __init__(self, config, token, execute=bounded_process):
+        self._configure(config.data["panel"], token, snapshot_read_budget(config), execute)
+
+    @classmethod
+    def for_discovery(cls, panel, token, execute=bounded_process):
+        """配置产生前的有界读取；最多列表、status和16个客户端各两次GET。"""
+        reader = cls.__new__(cls)
+        reader._configure(panel, token, 34 if panel['version'] == '3.11.0' else 33, execute)
+        return reader
+
+    def _configure(self, panel, token, budget, execute):
         require(type(token) is str and re.fullmatch(r"[A-Za-z0-9]{48}", token), "TOKEN_FORMAT")
-        self.panel = config.data["panel"]
+        self.panel = dict(panel)
         self.url = panel_url(self.panel)
         self._token = token
         self.execute = execute
         self.attempts = 0
-        self.budget = snapshot_read_budget(config)
+        self.budget = budget
 
     def get(self, endpoint, email=None):
         require(isinstance(endpoint, ReadEndpoint), "API_ENDPOINT_NOT_ALLOWED")

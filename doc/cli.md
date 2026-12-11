@@ -2,6 +2,8 @@
 
 当前版本为 `0.5.0a6`，Alpha 预发布，包含 a4 的 GUID 修复与 a5 的首次安装空匹配修复，精确适配官方 `3.7.0`、`3.10.2`、`3.11.0`。本页下载和独立安装指南固定为该版本；a4/a5 本地候选及历史发布包保留，不覆盖原目录。3.11.0 的非空来源会增加一次本机 `/panel/api/server/status` GET，错误即停止；修复与验证边界见 [适配说明](3x-ui-3.11.0-compatibility.md)。
 
+当前源码另有 `0.5.0a7` 本地候选，尚未发布；下述三阶段与N天能力仅属于a7，不可用a6下载包执行。历史下载和独立安装示例仍指向原a6，不表示a7已经部署或验收。
+
 在仓库根目录使用 `python -B bin/vps-kit <工具> <动作>`，或在 Linux 中使用 `python3 -B`。查看具体参数：
 
 ```powershell
@@ -24,8 +26,13 @@ python -B bin/vps-kit reality probe --help
 | `traffic calendar / units --config …` | 下一唤醒、未来 24 个业务边界、首次允许边界 / 生成 unit | 离线输出，无系统命令或写入 |
 | `traffic anchor --local-time … --timezone …` | 无歧义的整秒本地锚点转 UTC | 离线计算，无写入或网络；不授予首期执行资格 |
 | `traffic plan --local … --save …` | 新建或 revision+1 候选、脱敏差异与摘要 | 只读系统，显式保存候选；不暂停、不清零 |
+| `traffic advance-plan --local --task … --evidence … --attestations … --save …` | 同一月历日期内提前时刻，生成 revision+1。适用于 VMISS 月历，VMRack 接管使用固定 30 天周期 | 保存计划后独立记录并核对语义摘要。`prepare` 在暂停前复核目标仍在未来 900 秒以外，`apply` 保持暂停，面板配额沿用原值 |
+| `traffic export-config --local --task … --save …` | 导出当前活动配置，供 a5/a6→a7 整包升级使用 | 只写新的受保护候选；不输出配置原文或凭据、不修改受管状态；部署守卫仍核对凭据摘要 |
 | `traffic prepare --local …` | 锁内复核、暂停目标 timer、备份、prepared | 本机维护记录与 timer；API 仅 GET |
 | `traffic apply --local …` | 改额后全量核对、提交修订和日历、安装 unit | 不改面板、不清零；是否恢复 timer 绑定已确认候选 |
+| `traffic preflight --local --out …` | a7交互或`--request`业务输入、只读发现、封装P2/P3计划 | 仅写新草稿/显式隐藏输入凭据，禁止受管路径；不暂停或改面板 |
+| `traffic apply --local --preflight-plan …` | a7按绑定摘要分派原生安装/配置维护 | 保留旧`--plan`语义；新旧参数互斥；不重放未知写入，不覆盖后续暂停 |
+| `traffic verify --local [--task …]` | a7只读聚合安装、面板、timer、授权与历史 | 不创建锁或日志；部分失败分维度报告；安装通过不代表厂商周期已验收 |
 | `traffic cancel --local …` | 取消尚未安装的 prepared 候选 | 必须核对旧契约，保留暂停；不回滚计数 |
 | `traffic check / audit --local --task …` | 当前只读条件核查 / 持久历史结构审计 | 不持有写锁、不创建文件，check 仅 GET；audit 不调用 API |
 | `traffic pause / resume / remove --local --task …` | 原生 timer 生命周期 | 显式管理目标 timer，保留历史；不启动重置 service |
@@ -43,11 +50,59 @@ python -B bin/vps-kit reality probe --help
 | `reality probe --target … --sni …` | 对明确 Target/SNI 配对逐地址检查候选 TLS 基线 | DNS/TCP/TLS 网络探测；不发送 HTTP、不修改配置 |
 | `reality probe --from-scanner … [--port …]` | 读取固定格式 CSV 后复验有限候选，保留扫描 IP | 读取指定文件及 TCP/TLS 探测；不启动或下载扫描器 |
 
-`discover` 当前针对**显式配置中已绑定的入口与完整 Client 集合**。不挑选同名 Remark 的第一条，也不将线上发现结果写回配置。P2/P3 的计划接收显式配置；交互式入口/Client 选择和友好向导尚未交付。
+`discover` 仍针对**显式配置中已绑定的入口与完整 Client 集合**。不挑选同名 Remark 的第一条，也不将线上发现结果写回配置。P2/P3 原计划接口继续接收显式配置；a7新增的交互入口为下面的 `preflight`，不是改变原discover的语义。
 
 上述 `--local` 写接口仅完成本地契约验证，尚未取得真实 Linux/面板集成验收证据。r2 接管通过 `deployment-plan --kind migrate`，轮换凭据通过 `--kind credential`；没有 `run/reset` 通用清零入口。修改业务配置仍使用 revision+1 的 `plan → prepare → apply`。普通 P2 创建拒绝未经 P3 接管的 r2；已完成接管后的所有写管理和执行保留新锁→旧锁顺序，并核对旧入口退役。
 
 选项必须使用完整名称；不接受 `--token`、`--loc` 等隐式缩写。`discover` 使用 `--token-file` 指定的受保护文件；P2 管理 GET 使用固定凭据文件，执行器使用 systemd LoadCredential。Token 不进入 argv、计划或账本。
+
+## 三阶段入口（a7 本地候选）
+
+适用于Linux/root、本机回环面板、单个VLESS入站及其完整1—16个客户端。先通过面板和厂商控制台核对额度单位、重置时区和真实边界；工具默认按厂商双向预算除以2，不读取厂商账户。面板限额必须已对齐，较低值需明确保留；三阶段不自动改额或清零。已有任务需要手工改面板时，仍先走原P2 `plan → prepare → 人工对齐 → apply`，不要在活动timer下直接改额。
+
+新主机使用与运行源码匹配的本地a7包；已有a6任务须先通过原P3单独升级，再使用新增入口，不能把程序升级与业务变更混成一次apply。下面仅为后续获准目标环境的用法，**本轮开发没有执行这些本机管理命令**。所有尖括号值需替换；草稿目录和祖先须root所有、不可被其他用户写入，目录建议0700、请求与凭据文件0600，输出文件不得预先存在。
+
+```bash
+# 新主机交互预检；Token只从TTY隐藏读取，两个输出均在正式管理区之外。
+python3 -B bin/vps-kit traffic preflight --local \
+  --package '<本地a7包绝对路径>' --package-sha256 '<包SHA256>' \
+  --credential-out /root/vps-kit-setup-a7/token.candidate \
+  --out /root/vps-kit-setup-a7/preflight.json --display-timezone Asia/Singapore
+
+# apply使用上一阶段保存的原计划；批处理必须填写该计划的外层SHA256。
+python3 -B bin/vps-kit traffic apply --local \
+  --preflight-plan /root/vps-kit-setup-a7/preflight.json \
+  --expect-preflight-sha256 '<PREFLIGHT_READY返回的sha256>'
+python3 -B bin/vps-kit traffic verify --local --display-timezone Asia/Singapore
+```
+
+已有任务preflight不传package或credential参数，凭据、对象和未修改字段从现役配置继承。仅修改展示时区不创建revision；无业务差异返回 `PREFLIGHT_NO_CHANGE`，暂停任务如需启用则转原 `resume`。新建默认paused，选择enabled只授权未来自然账期，不在安装时重置。重复apply先检查失败/未决，原安装complete但resume未确认时不会返回 `ALREADY_APPLIED`。
+
+批处理用 `--request /root/vps-kit-setup-a7/request.json` 替代业务询问，新装用 `--token-file` 替代隐藏输入（不得与 `--credential-out` 同传）。以下为**合成字段示例**，ID、额度、时区、首次边界及各项声明必须按实际现场填写；不应直接据此授权真实对象：
+
+```json
+{
+  "schema": "vps-kit.traffic.setup-request/v1",
+  "panel_url": "https://panel.example.invalid:8443/example",
+  "connect_address": "127.0.0.1",
+  "allow_loopback_http": false,
+  "inbound_id": 7,
+  "provider": {"amount": "500", "unit": "GB", "reserve_percent": 0, "unit_confirmed": true},
+  "quota_selection": "calculated",
+  "schedule": {"kind": "monthly-calendar", "day": 22, "time": "15:44:25", "timezone": "America/Toronto", "short_month": "not-applicable", "first_boundary_utc": "2027-01-22T20:44:25Z"},
+  "inbound_policy": "stop",
+  "client_policies": [{"record_id": 11, "policy": "stop"}],
+  "activation": "paused",
+  "attestations": {"admin_scope": true, "local_accounting": true, "other_reset_jobs_absent": true},
+  "boundary_confirmed": true
+}
+```
+
+月度每月1号使用 `day:1`；短月29—31日须明确skip或clamp-last-day。固定周期的schedule替换为 `{ "kind":"fixed-interval", "interval_days":30, "anchor_local":"2027-01-22T15:44:25", "timezone":"America/Toronto", "first_boundary_utc":"2027-01-22T20:44:25Z" }`。固定天数从UTC锚点按N×86400秒推进，跨DST时当地显示时刻可能变化，不按上次运行时间续算。非30天保存为config/v3，旧v1/v2不被改写；旧VMRack脚本接管仍限30天。离线锚点转换可使用 `traffic anchor --local-time … --timezone … --interval-days 7`。
+
+输出中的 `get_calls` 区分候选发现、旧契约、严格复核和原生计划读取；无变化和失败结果同样报告已尝试的调用，失败请求也计入，错误结果的 `read_calls` 为其合计。批处理额度不匹配时，`quota_alignment` 给出实际/建议bytes和后续入口；已有任务须经P2暂停备份后对齐，不能在活动timer下直接改额。计数只按apply当前读数核对，不保存跨预检快照、不承诺检测两阶段之间的外部清零。凭据候选一旦成功写入，后续失败会保留并报告用途，修正问题后显式用 `--token-file` 复用，不覆盖或自动删除；若保存本身失败，`credential_candidate_save=NOT_CONFIRMED` 表示可能存在未完整写入或未确认持久化的候选，先检查原目标，不能直接复用或认为未创建。
+
+`verify` 的 `VERIFY_PASS` 只证明本机只读条件；`NOT_OBSERVED` 表示尚未观察到自然账期执行，`RECORDED_COMPLETE` 仅表示历史记录有效，`current_cycle_alignment` 始终为 `UNVERIFIED`。读取不完整或存在读竞争时，不保留授权成功状态；未知证据显示 `NOT_ASSESSED`，不冒充已知失败，历史授权日期仍可保留。漏期与未决优先于paused，不自动补跑。`recovery_policy_notice` 提醒：quota-recovery仅是授权，不能证明停用原因；长期人工停用须先暂停任务或将客户端设为hold。新模式退出码：0成功，1验证不通过/不完整，2输入或现场契约阻断，3其他本地环境/I/O失败，130用户中断。旧动作的返回和退出码保持原义。
 
 ## REALITY 候选探针
 
@@ -444,6 +499,87 @@ python3 -B "$kit" traffic deployment-audit --local
 | 仓库文档与包链接 | 既有 8 项仓库检查通过，包括临时测试包内链接完整性；未更新公开附件 |
 | 当地路径与实际升级 | 本次未探测公共候选、未执行 VPS 安装或 P3 事务；七地区当地路径、实际 REALITY 和真实 Linux/systemd 升级仍未验证 |
 
+
+## REALITY 跨 VPS 候选推荐
+
+新增 `reality recommend --vps-ip <公网IPv4> --location "Los Angeles, California, US" --domain www.ipam.ucla.edu`。也可用 `--latitude` / `--longitude` 明确坐标。该动作从执行主机完成多来源发现、TLS/HEAD 验证和分档排序，不修改配置。原 `discover` / `verify` / `probe` 行为保留。
+
+参数、完整保存/查看命令、退出码、免费来源预算与证据限制统一见 [REALITY Target 选择策略](reality-target-strategy.md)。新版推荐嵌入的发现报告使用 `vps-kit.reality-candidates/v2`，增加 `user_supplied` / `public_candidates` 分组；当前 `verify` 接受 v1/v2，旧固定源码包只支持 v1，且没有 `recommend`。推荐报告为 `vps-kit.reality-recommendation/v2`。短名单只推荐固定 IPv4＋SNI 配对，`domain_assessments` 单独记录域名地址覆盖及完整技术策略资格；`target_outside_gfw=NOT_VERIFIED` 与 `adoption_status=PENDING_REQUIRED_CHECKS` 明确表示尚不能直接采用。
+
+## REALITY 候选发现与验证（基础版）
+
+以下为当前本地源码新增入口，不包含在既有 a6 下载附件中。运行期仅使用 Python 标准库，沿用上文 REALITY 探针的 CPython/OpenSSL 能力要求，无需 root。使用独立源码目录运行，不覆盖现役 `/usr/local/lib/vps-kit/current`，不调用 `traffic` 部署或面板接口。
+
+### 发现候选
+
+在源码根目录运行，替换占位符；Linux 使用 `python3`，Windows 可使用 `python`。命令输出 JSON，文件写入由 shell 重定向完成；重定向会覆盖同名文件，请选择新的文件名。
+
+```bash
+python3 -B bin/vps-kit reality discover --vps-ip '<VPS公网IPv4>' > candidates.json
+```
+
+程序查询 RIPEstat 的 BGP 起源 ASN，使用 IPinfo 的公开无认证接口估计 VPS 坐标，再按半径查询 ROR 的 `education` 和 `facility` 活跃机构。优先分配大学类机构名额，取得官方站点域名；另外读取 Debian 镜像目录中的域名链接、少量带来源的既有线索及用户补充域名，重新查 Google Public DNS 的 A 记录和 RIPEstat ASN。双路交替分配域名预算。没有主机索引账户或付费 API，不枚举 ASN 网段、端口扫描、安装依赖或启动扫描器。
+
+如果已知 VPS 的准确位置，可以指定坐标跳过 IPinfo。下例坐标仅为洛杉矶市区近似示例，不代表某台 VPS 的机房位置：
+
+```bash
+python3 -B bin/vps-kit reality discover --vps-ip '<VPS公网IPv4>' \
+  --latitude 34.05 --longitude -118.24 --radius-km 100 \
+  --institution-pages 3 --max-domains 40 \
+  --domain www.ipam.ucla.edu > candidates-lax.json
+```
+
+| 参数 | 默认值与边界 |
+|---|---|
+| `--vps-ip` | 必填；只接受公网 IPv4，拒绝私网、保留地址和组播 |
+| `--latitude` / `--longitude` | 必须成对；提供后不调用 IPinfo |
+| `--radius-km` | 默认 100，范围 1–500；指机构与搜索中心距离，不是服务器网络距离 |
+| `--institution-pages` | 每类默认 3 页，范围 1–5；education/facility 各查询，每页最多 20 条；超出范围显式标记 `truncated` |
+| `--max-domains` | 默认 40，范围 1–100；每个域名最多查 4 个 IPv4；额外地址、域名计入未覆盖项 |
+| `--domain` | 可重复，显式域名优先进入预算；仍须匹配同 ASN 或已发现机构才进入候选组 |
+| `--timeout` | 默认 5，范围 0.1–30 秒；单次连接/读取的超时，不覆盖操作系统 DNS 等待 |
+
+顶层 `groups.same_asn` 和 `groups.nearby_institutions` 保存候选 ID，对应 `candidates` 中的完整记录；同一候选可同时属于两组。记录包含域名、固定 IPv4、端口 443、来源、观测时间、ASN 和机构身份。`not_matched` 保留已解析但未匹配分组的配对。与输入 VPS IPv4 相同的地址以 `SELF_TARGET_ADDRESS` 排除，验证导入也拒绝该配对，避免把当前入口自身当作回落目标；这不覆盖该主机未知的其他地址。`nearby_institutions` 仅表示机构地址位于半径内，`server_location=NOT_VERIFIED`；学校可能将网站托管在外地或 CDN。
+
+同 ASN 发现仅覆盖已收集的域名，不是该 ASN 的完整网站清单；返回空组是有效结果，不表示该 ASN 没有网站。内置社区线索没有优先安全等级，域名和 ASN 每次重新查询，域名是否运营、是否涉及 CDN 留给验证阶段；程序不会把列表过往记录当作当前可用性。ROR 仅选 education/facility，未覆盖所有独立研究组织；机构类型和维护背景均不证明目标的可用率。
+
+所有远端请求均为 GET，最多 256 次，每次响应最多 2 MiB，禁止自动重定向，无自动重试。读取失败写入 `issues`，尽可能保留已获取的候选；查询 VPS ASN 失败则停止。`DISCOVERY_COMPLETE` 仅表示本次有限流程完成，`DISCOVERY_PARTIAL` 表示存在失败或不完整项，均不是 TLS 通过。页数、域名限额和地址限额见 `coverage`。退出码：0 为有限发现完成，1 为部分结果，2 为输入、必要数据源或环境错误，130 为取消。即使退出码为 1，符合 schema 的部分报告仍可交给验证命令。
+
+输入的 VPS IPv4 会交给 RIPEstat，未指定坐标时也会交给 IPinfo；候选域名交给 Google Public DNS，坐标范围交给 ROR。全部接口无需本工具持有凭据，但服务方可能限流、修改接口或不可用。当前进程忽略环境 HTTP 代理；透明代理/TUN、系统路由仍可能影响执行。无缓存写入，重复运行会重新查询。
+
+### 在 VPS 上验证
+
+把当前源码和发现报告放到目标 VPS 的独立工作目录，执行：
+
+```bash
+python3 -B bin/vps-kit reality verify --from-discovery candidates.json \
+  --samples 3 --max-candidates 20 --timeout 5 > verification.json
+```
+
+无需安装/替换 Xray，不读取其密钥或现有配置。程序不能仅凭输入 IP 证明当前执行主机就是对应 VPS，报告会明确写出 `vantage=EXECUTING_HOST_NOT_ATTESTED_AS_VPS`；从本机运行的延迟不得当作 VPS 的延迟。
+
+导入时先完整校验候选 JSON（最大 2 MiB、400 个配对），拒绝非法名称、非公网 IPv4、非 443 端口和未知分组；不会先连接前半部分再发现后半部分非法。默认最多验证 20 个配对，可用 `--max-candidates 1–40` 调整；省略项记录为 pending。每个配对按 `--samples 1–5` 计划独立采样，默认 3 次；这不是遇到错误后自动追加的重试。
+
+每个候选先使用执行主机的系统 DNS 刷新 IPv4，并重新查询 ASN。原地址已不在当前 DNS 中则记录 `DNS_CHANGED_REDISCOVER`，不连接旧 IP，也不静默改测新 IP；重新执行发现后再测。系统 DNS 返回私网/保留地址（包括部分代理的 Fake-IP）时返回 `DNS_NONPUBLIC_OR_RESERVED_ADDRESS`，不会连接该地址或自动绕过系统 DNS；应在目标 VPS 的真实 DNS 环境验证。域名其他未测试的当前地址明确列为未覆盖，结果不能泛化到整个域名。ASN 改变会重新分组；机构身份来自导入的发现报告，不声称现场再次核对 ROR。
+
+通过固定 IPv4 连接、保留原域名作为 SNI，复用既有 TLS 1.3/X25519/H2/可信证书 SAN 基线。所有计划采样都通过后，再发一次独立的 HTTPS `HEAD /`，ALPN 为 HTTP/1.1；只读最多 32 KiB 响应头，不下载正文、不跟随重定向。HTTP 405 等响应保留为需复核，不退回大文件 GET。仅记录跳转主机，不记录 Location 的路径、查询参数或 Cookie。
+
+| 结果 | 含义 |
+|---|---|
+| `CANDIDATE_PASS` | 此配对本轮计划 TLS 采样全部通过、HTTP HEAD 为 2xx，且未发现当前检测范围内的需复核提示 |
+| `REVIEW_REQUIRED` | HTTP 跳转/错误/未完成，代理/CDN 响应头线索，或 ASN 变化/查询问题等，需要人工核对 |
+| `BASELINE_FAIL` | 至少一次明确的 TLS 基线失败，详见每次采样 |
+| `INCOMPLETE` | DNS 变化、连接失败、超时等，缺少完整证据 |
+
+Cloudflare/Via 响应头只是线索，不单独证明 CDN 架构；没有这些头也不证明非 CDN。两组结果各按状态、通过次数及 TCP+TLS 耗时中位数排序，保留最大耗时；不伪造综合安全分数。`CANDIDATE_PASS` 不证明完整 HTTP/2 请求、后量子模式、实际 REALITY 客户端、抗封锁效果或长期稳定性，`stability=SHORT_RUN_ONLY`、`reality=NOT_TESTED` 始终保留。
+
+最多 40 个配对 ×（5 次 TLS + 1 次 HEAD），即 240 次候选连接；公开 ASN 查询另计。验证只覆盖 IPv4，IPv6 可继续使用现有 `reality probe` 单独检查。退出码 0 表示本次输入全部配对通过且无未覆盖/数据源问题；1 表示有需复核、失败或未完成项；2 表示输入/环境错误；130 表示取消并保留已获取结果。任一退出码都不代表已部署或修改配置。
+
+### 数据契约与验证入口
+
+发现报告 schema 为 `vps-kit.reality-candidates/v1`，验证报告为 `vps-kit.reality-verification/v1`；保存 stdout 即可在主机间传递。原 `reality probe` 的 schema 和行为保持不变。新代码随既有 Python 文件打包规则进入本地离线包，未修改程序版本、发行标签或线上附件。
+
+离线回归：`python -B tests/run.py test_reality_discovery.py`；真实本机 TLS/HEAD 回环：`python -B tests/reality_loopback.py`。测试不代替从用户 VPS 的验收。实现依据：[RIPEstat](https://stat.ripe.net/docs/data-api/api-endpoints/network-info)、[ROR API](https://ror.readme.io/docs/rest-api)、[ROR 数据结构](https://ror.readme.io/docs/ror-data-structure)、[Debian 镜像目录](https://www.debian.org/mirror/list)、[Xray REALITY](https://xtls.github.io/config/transports/reality.html)。
 
 ## 使用与证据边界
 

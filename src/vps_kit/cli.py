@@ -9,7 +9,7 @@ from .traffic.discovery import FixtureReader, discover
 from .traffic.host import live_guard, read_status
 from .traffic.panel_http import LocalPanelReader, token_file
 from .traffic.state import inspect_ledger
-from .traffic import commands, deploy_commands
+from .traffic import commands, deploy_commands, setup_commands
 from .reality import commands as reality_commands
 
 
@@ -44,6 +44,7 @@ def parser():
     discovery.add_argument("--token-file")
     commands.add_arguments(actions)
     deploy_commands.add_arguments(actions)
+    setup_commands.add_arguments(actions)
     reality_commands.add_arguments(tools)
     return p
 
@@ -54,16 +55,20 @@ def main(argv=None):
         args = parser().parse_args(argv)
         if args.tool == 'reality':
             if not args.action:
-                print(json.dumps({'version': __version__, 'tool': 'reality', 'actions': ['probe'],
-                                  'network': 'EXPLICIT_PROBE_ONLY', 'script_writes': 0}))
+                print(json.dumps({'version': __version__, 'tool': 'reality', 'actions': ['probe', 'discover', 'verify', 'recommend'],
+                                  'network': 'EXPLICIT_ACTION_ONLY', 'script_writes': 0}))
                 return 0
             report, code = reality_commands.run(args)
             print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2))
             return code
         if not args.tool or not args.action:
-            print(json.dumps({"version": __version__, "phase": "E1", "actions": ["validate-config", "inspect-state", "status", "discover", *commands.ACTIONS, *deploy_commands.ACTIONS],
+            print(json.dumps({"version": __version__, "phase": "E1", "actions": ["validate-config", "inspect-state", "status", "discover", *commands.ACTIONS, *deploy_commands.ACTIONS, *setup_commands.ACTIONS],
                               "write_actions": "EXPLICIT_LOCAL_ONLY", "script_writes": 0}, ensure_ascii=False))
             return 0
+        if args.action in setup_commands.ACTIONS or (args.action == 'apply' and args.preflight_plan):
+            report, code = setup_commands.run(args)
+            print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2))
+            return code
         if args.action in commands.ACTIONS:
             print(json.dumps(commands.run(args), ensure_ascii=False, sort_keys=True, indent=2))
             return 0

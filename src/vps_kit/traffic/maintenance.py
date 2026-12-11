@@ -35,6 +35,13 @@ def candidate_digest(candidate):
     return digest({k: v for k, v in candidate.items() if k != "sha256"})
 
 
+def check_plan_window(schedules, effective_boundary, now):
+    maintenance_window(schedules, now)
+    # 月历距离在目标过去后也会重新大于 900 秒；计划自身的边界仍须位于未来。
+    require(utc(effective_boundary, "PLAN_BOUNDARY") > now + timedelta(seconds=MAINTENANCE_SECONDS),
+            "PLAN_EXPIRED")
+
+
 class Maintenance:
     def __init__(self, journal, system, panel_factory, clock):
         self.journal, self.system, self.panel_factory, self.clock = journal, system, panel_factory, clock
@@ -52,7 +59,14 @@ class Maintenance:
                     "MAINTENANCE_CLOCK_JUMP")
         return wall
 
-    def plan(self, config, activation, attestations):
+    def advance_plan(self, confirmation, attestations):
+        from .advance import candidate
+        control = Control(self.journal.load())
+        control.ready()
+        return self.plan(candidate(control.config, confirmation), 'paused', attestations,
+                         advance_evidence=confirmation)
+
+    def plan(self, config, activation, attestations, *, advance_evidence=None):
         self._clock_begin()
         fields(attestations, "admin_scope local_accounting other_reset_jobs_absent", "PLAN_ATTESTATIONS")
         require(all(v is True for v in attestations.values()), "PLAN_MANUAL_CONFIRMATIONS_REQUIRED")
@@ -65,7 +79,10 @@ class Maintenance:
         safe_system(info)
         require(info["service"] in ("inactive", "absent") and not info["jobs"], "SERVICE_OR_JOB_ACTIVE")
         if old:
-            control.ready()
+            if advance_evidence is None:
+                control.ready_for_change(config, activation)
+            else:
+                control.ready()
             require(info["program_sha256"] == control.owner["program_sha256"], "PROGRAM_CHANGED_P3_UPGRADE_REQUIRED")
             a, b = old.data, config.data
             for key in ("task_id", "host_id_sha256", "panel_binding_id"):
@@ -73,11 +90,18 @@ class Maintenance:
             require(a["inbound"]["id"] == b["inbound"]["id"] and b["revision"] == a["revision"] + 1, "PLAN_REVISION_OR_OWNER")
             period, old_next = control.next_authorization()
             require(old_next > now, "OLD_DUE_HISTORY_MISSING")
-            effective = switching_boundary(old, config, now, old_next)
+            if advance_evidence is None:
+                effective = switching_boundary(old, config, now, old_next)
+            else:
+                from .advance import authorize
+                require(activation == 'paused', 'ADVANCE_REQUIRES_PAUSED')
+                authorization, effective = authorize(control, config, advance_evidence, now)
+                require(effective > now + timedelta(seconds=MAINTENANCE_SECONDS), 'ADVANCE_NOT_FUTURE')
             require(info["timer"] != "paused" or activation == "paused", "PLAN_PRESERVE_PAUSED")
             maintenance_window([a["schedule"], b["schedule"]], now)
             self.system.verify(old)
         else:
+            require(advance_evidence is None, 'ADVANCE_EXISTING_TASK_REQUIRED')
             reusable = (control.maintenance and control.maintenance["stage"] == "cancelled"
                         and control.maintenance["task_id"] == config.data["task_id"]
                         and all(e["kind"] == "maintenance" for e in control.view.events))
@@ -91,19 +115,35 @@ class Maintenance:
         changes = {"old": old.summary() if old else None, "new": config.summary(),
                    "object_binding_changed": bool(old and old.object_fingerprint != config.object_fingerprint),
                    "panel_configuration_changed": bool(old and old.data["panel"] != config.data["panel"]),
-                   "panel_api_may_restart_xray": True,
-                   "quota_change_method": "MANUAL_PANEL_AFTER_PREPARE", "automatic_reset_during_maintenance": False}
+                   "panel_api_may_restart_xray": advance_evidence is None,
+                   "quota_change_method": "MANUAL_PANEL_AFTER_PREPARE" if advance_evidence is None else "UNCHANGED",
+                   "automatic_reset_during_maintenance": False}
         candidate = {"schema_version": "vps-kit.traffic.plan/v1", "operation_id": str(uuid.uuid4()),
                      "kind": "change" if old else "create", "config": config.data, "base_head": control.view.head,
                      "before_system": info, "activation": activation, "attestations": attestations,
                      "next_period_id": period, "old_next_boundary_utc": stamp(old_next) if old_next else None,
                      "effective_boundary_utc": stamp(effective), "created_at": stamp(now), "calendar": calendar, "changes": changes}
+        if advance_evidence is not None:
+            candidate.update(schema_version='vps-kit.traffic.plan/v2', advance_authorization=authorization)
         return {**candidate, "sha256": candidate_digest(candidate)}
 
     def _candidate(self, p):
-        fields(p, "schema_version operation_id kind config base_head before_system activation attestations next_period_id old_next_boundary_utc effective_boundary_utc created_at calendar changes sha256", "PLAN_FIELDS")
-        require(p["schema_version"] == "vps-kit.traffic.plan/v1" and p["sha256"] == candidate_digest(p), "PLAN_HASH")
-        return parse_config(canonical(p["config"]))
+        advanced = type(p) is dict and p.get('schema_version') == 'vps-kit.traffic.plan/v2'
+        fields(p, "schema_version operation_id kind config base_head before_system activation attestations next_period_id old_next_boundary_utc effective_boundary_utc created_at calendar changes sha256"
+               + (' advance_authorization' if advanced else ''), "PLAN_FIELDS")
+        require(p["schema_version"] in ('vps-kit.traffic.plan/v1', 'vps-kit.traffic.plan/v2')
+                and p["sha256"] == candidate_digest(p), "PLAN_HASH")
+        cfg = parse_config(canonical(p["config"]))
+        if advanced:
+            from .advance import evidence
+            auth = fields(p['advance_authorization'], 'evidence old_config_sha256 new_config_sha256 confirmed_at_utc', 'ADVANCE_AUTHORIZATION_FIELDS')
+            e = evidence(auth['evidence'])
+            require(p['kind'] == 'change' and p['activation'] == 'paused', 'ADVANCE_REQUIRES_PAUSED')
+            require(auth['new_config_sha256'] == cfg.fingerprint
+                    and stamp(utc(e['new_boundary_utc'], 'ADVANCE_NEW_BOUNDARY')) == p['effective_boundary_utc']
+                    and stamp(utc(e['old_boundary_utc'], 'ADVANCE_OLD_BOUNDARY')) == p['old_next_boundary_utc'],
+                    'ADVANCE_PLAN_BINDING')
+        return cfg
 
     def _save(self, control, manifest, stage, error=None):
         manifest = deepcopy(manifest)
@@ -129,13 +169,19 @@ class Maintenance:
             control = Control(self.journal.load())
             require(control.view.head == candidate["base_head"], "PLAN_STALE")
             # 重做所有动态门槛，但保持已确认的操作身份和计划内容。
-            fresh = self.plan(config, candidate["activation"], candidate["attestations"])
+            authorization = candidate.get('advance_authorization')
+            if authorization is not None:
+                from .advance import validate_change
+                validate_change(control.config, config, control.next_authorization()[1], authorization)
+            fresh = self.plan(config, candidate["activation"], candidate["attestations"],
+                              advance_evidence=authorization['evidence'] if authorization is not None else None)
             for key in ("kind", "before_system", "next_period_id", "old_next_boundary_utc", "effective_boundary_utc"):
                 require(candidate[key] == fresh[key], "PLAN_STALE")
             old = control.config if control.owner else None
             if old:
                 observe(old, self.panel_factory(old))
-            maintenance_window(([old.data["schedule"]] if old else []) + [config.data["schedule"]], self.now())
+            schedules = ([old.data["schedule"]] if old else []) + [config.data["schedule"]]
+            check_plan_window(schedules, candidate["effective_boundary_utc"], self.now())
             manifest = {"operation_id": candidate["operation_id"], "task_id": config.data["task_id"],
                         "kind": candidate["kind"], "stage": "preparing", "plan_sha256": candidate["sha256"],
                         "base_head": candidate["base_head"], "before_system": candidate["before_system"],
@@ -152,7 +198,8 @@ class Maintenance:
                 manifest["backup"] = {"content": backup, "sha256": digest(backup)}
                 self._save(control, manifest, "prepared")
                 return {"result": "PREPARED", "timer": manifest["observed_system"]["timer"], "post_requests": 0,
-                        "next_action": "ALIGN_PANEL_THEN_APPLY", "backup_sha256": digest(backup)}
+                        "next_action": "APPLY_WITHOUT_PANEL_CHANGES" if authorization is not None else "ALIGN_PANEL_THEN_APPLY",
+                        "backup_sha256": digest(backup)}
             except (ContractError, OSError) as error:
                 self._failure(manifest, old or config, error)
                 raise
@@ -167,6 +214,7 @@ class Maintenance:
             old = control.config if control.owner else None
             installing = False
             try:
+                vmrack_repair = control.validate_vmrack_change(config, candidate["activation"])
                 info = self.system.inspect(old or config)
                 quiet(info)
                 safe_system(info)
@@ -174,13 +222,25 @@ class Maintenance:
                 backup = manifest["backup"]
                 require(backup and digest(backup["content"]) == backup["sha256"], "BACKUP_CHANGED")
                 require(self.system.backup(old or config) == backup["content"]["units"], "UNITS_CHANGED_SINCE_BACKUP")
+                authorization = candidate.get('advance_authorization')
+                if authorization is not None:
+                    from .advance import validate_change, history_guard
+                    period, old_next = control.next_authorization()
+                    target = validate_change(old, config, old_next, authorization)
+                    require(period == candidate['next_period_id'], 'ADVANCE_PERIOD_CHANGED')
+                    history_guard(control, period, target)
                 schedules = [config.data["schedule"]] + ([old.data["schedule"]] if old else [])
-                maintenance_window(schedules, self.now())
-                require(utc(candidate["effective_boundary_utc"], "PLAN_BOUNDARY") > self.now() + timedelta(seconds=MAINTENANCE_SECONDS), "PLAN_EXPIRED")
+                check_plan_window(schedules, candidate["effective_boundary_utc"], self.now())
                 admissible(config, observe(config, self.panel_factory(config)))
-                maintenance_window(schedules, self.now())
-                require(utc(candidate["effective_boundary_utc"], "PLAN_BOUNDARY") > self.now() + timedelta(seconds=MAINTENANCE_SECONDS), "PLAN_EXPIRED")
                 require(self.system.inspect(old or config) == info, "APPLY_SYSTEM_CHANGED")
+                now = self.now()
+                check_plan_window(schedules, candidate["effective_boundary_utc"], now)
+                if vmrack_repair:
+                    period, old_next = control.next_authorization()
+                    require(old_next > now, "OLD_DUE_HISTORY_MISSING")
+                    require(candidate["next_period_id"] == period and candidate["old_next_boundary_utc"] == stamp(old_next)
+                            and candidate["effective_boundary_utc"] == stamp(switching_boundary(old, config, now, old_next)),
+                            "VMRACK_SCHEDULE_REPAIR_BOUNDARY")
                 installing = True  # 从此处起，提交结果不确定也必须保留维护阻断。
                 control = self._save(control, manifest, "installing")
                 control = commit(self.journal, "revision", {"config": config.data,
@@ -195,6 +255,8 @@ class Maintenance:
                               "to_revision": d["revision"], "previous_period_id": candidate["next_period_id"] - 1,
                               "next_period_id": candidate["next_period_id"], "effective_boundary_utc": candidate["effective_boundary_utc"],
                               "old_next_boundary_utc": candidate["old_next_boundary_utc"], "reason": candidate["kind"]}
+                if authorization is not None:
+                    transition.update(reason='schedule-advance', advance_authorization=authorization)
                 control = commit(self.journal, "transition", transition, control.view.head)
                 maintenance_window(schedules, self.now())
                 require(self.system.program_sha256 == control.owner["program_sha256"], "PROGRAM_CHANGED")

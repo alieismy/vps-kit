@@ -1,4 +1,4 @@
-"""原生 v1 配置契约。解析无写入，不接受 legacy 配置冒充原生配置。"""
+"""原生版本化配置契约。解析无写入，不接受 legacy 配置冒充原生配置。"""
 import calendar
 import ipaddress
 import re
@@ -14,6 +14,7 @@ from .contracts import (ContractError, MAX_INT, boolean, canonical, digest,
 
 SCHEMA = "vps-kit.traffic.config/v1"
 SCHEMA_V2 = "vps-kit.traffic.config/v2"
+SCHEMA_V3 = "vps-kit.traffic.config/v3"
 FIXED_SECONDS = 2592000
 VERSIONS = ("3.7.0", "3.10.2", "3.11.0")
 EMAIL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@+-]{0,127}\Z")
@@ -63,7 +64,7 @@ def panel_url(panel):
     return u
 
 
-def schedule_validate(schedule):
+def schedule_validate(schedule, schema=None):
     require(type(schedule) is dict, 'CONFIG_SCHEDULE_FIELDS')
     kind = schedule.get('kind', 'monthly-calendar')
     require(kind in ('monthly-calendar', 'fixed-interval'), 'CONFIG_SCHEDULE_KIND')
@@ -77,13 +78,18 @@ def schedule_validate(schedule):
     first = utc(schedule.get('first_boundary_utc'), 'CONFIG_FIRST_BOUNDARY')
     if kind == 'fixed-interval':
         fields(schedule, 'kind anchor_utc interval_seconds timezone first_boundary_utc', 'CONFIG_SCHEDULE_FIELDS')
-        integer(schedule['interval_seconds'], 'CONFIG_INTERVAL', FIXED_SECONDS, FIXED_SECONDS)
+        seconds = integer(schedule['interval_seconds'], 'CONFIG_INTERVAL', 86400)
+        require(seconds % 86400 == 0, 'CONFIG_INTERVAL')
+        if schema == SCHEMA_V2:
+            require(seconds == FIXED_SECONDS, 'CONFIG_INTERVAL')
+        elif schema == SCHEMA_V3:
+            require(seconds != FIXED_SECONDS, 'CONFIG_INTERVAL')
         anchor = utc(schedule['anchor_utc'], 'CONFIG_ANCHOR')
         # UTC 整秒的唯一表示；保留旧配置的原格式，不在读取历史时补写字段。
         for key in ('anchor_utc', 'first_boundary_utc'):
             require(type(schedule[key]) is str and re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z', schedule[key]), 'CONFIG_FIXED_TIMESTAMP')
         delta = first - anchor
-        require(delta >= timedelta(0) and delta % timedelta(seconds=FIXED_SECONDS) == timedelta(0), 'CONFIG_BOUNDARY_ALIGNMENT')
+        require(delta >= timedelta(0) and (delta.days * 86400 + delta.seconds) % seconds == 0, 'CONFIG_BOUNDARY_ALIGNMENT')
         return
     fields(schedule, "day short_month time timezone first_boundary_utc" + (' kind' if 'kind' in schedule else ''), "CONFIG_SCHEDULE_FIELDS")
     day = schedule["day"]
@@ -144,8 +150,9 @@ def parse_config(raw):
     d = json_load(raw)
     fields(d, "schema_version task_id revision host_id_sha256 panel_binding_id panel inbound clients schedule provider",
            "CONFIG_FIELDS")
-    require(d["schema_version"] in (SCHEMA, SCHEMA_V2), "CONFIG_SCHEMA")
-    require(type(d['schedule']) is dict and (('kind' in d['schedule']) == (d['schema_version'] == SCHEMA_V2)), 'CONFIG_SCHEDULE_VERSION')
+    require(d["schema_version"] in (SCHEMA, SCHEMA_V2, SCHEMA_V3), "CONFIG_SCHEMA")
+    require(type(d['schedule']) is dict and (('kind' in d['schedule']) == (d['schema_version'] != SCHEMA)), 'CONFIG_SCHEDULE_VERSION')
+    require(d['schema_version'] != SCHEMA_V3 or d['schedule'].get('kind') == 'fixed-interval', 'CONFIG_SCHEDULE_VERSION')
     uuid_value(d["task_id"])
     uuid_value(d["panel_binding_id"])
     integer(d["revision"], "CONFIG_REVISION", 1)
@@ -177,7 +184,7 @@ def parse_config(raw):
         require(len({c[k] for c in d["clients"]}) == len(d["clients"]), "CONFIG_CLIENT_DUPLICATE")
     require(any(c["policy"] != "hold" for c in d["clients"]), "CONFIG_NO_MANAGED_CLIENT")
     d["clients"].sort(key=lambda c: c["record_id"])
-    schedule_validate(d["schedule"])
+    schedule_validate(d["schedule"], d['schema_version'])
     p = d["provider"]
     if p is not None:
         fields(p, "amount unit model reserve_percent other_reserved_bytes", "CONFIG_PROVIDER_FIELDS")
