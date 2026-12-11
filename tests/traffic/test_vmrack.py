@@ -8,6 +8,7 @@ from unittest.mock import patch
 from p2_support import ATTESTATIONS
 from p3_support import package
 from support import config_data
+from test_advance import confirmation
 from vmrack_support import config, harness, seed
 from vps_kit.traffic.calendar import (expressions, maintenance_window, next_boundary, next_wakeup,
                                     preview, stamp, switching_boundary, walk, wakeups)
@@ -15,7 +16,9 @@ from vps_kit.traffic.config import parse_config
 from vps_kit.traffic.contracts import ContractError, canonical, utc
 from vps_kit.traffic.control import Control
 from vps_kit.traffic.execution import execute
+from vps_kit.traffic.maintenance import Maintenance
 from vps_kit.traffic.package import sha
+from vps_kit.traffic.setup_verify import verify_setup
 from vps_kit.traffic.sources import VMRACK, paths
 from vps_kit.traffic.vmrack_legacy import literal_config, qualify
 
@@ -93,6 +96,165 @@ class VMRackDeploymentTests(unittest.TestCase):
         self.root=Path(self.tmp.name)
 
     def plan(self,h,e): return h[-1].plan_vmrack(h[0],self.raw,sha(self.raw),e,ATTESTATIONS)
+
+    def managed_m2(self, cfg=None, now='2026-10-10T01:30:00Z'):
+        setup = harness(self.root, cfg, now)
+        _, _, clock, journal, backend, deployment = setup
+        plan = self.plan(setup, seed(setup, mode='M2'))
+        self.assertEqual(deployment.apply_vmrack(plan, self.raw)['result'], 'DEPLOYMENT_COMPLETE')
+        manager = Maintenance(journal, backend.new_system, lambda _: backend.panel, clock)
+        return journal, backend, deployment, manager
+
+    def monthly_revision(self, cfg):
+        data = cfg.data
+        data['revision'] += 1
+        data['schedule'] = {'kind': 'monthly-calendar', 'day': 9, 'short_month': 'not-applicable',
+                            'time': '09:50:00', 'timezone': 'Asia/Singapore',
+                            'first_boundary_utc': '2026-11-09T01:50:00Z'}
+        return parse_config(canonical(data))
+
+    def test_proven_vmrack_plan_keeps_fixed_30_day_schedule_and_original_anchor(self):
+        journal, backend, _, manager = self.managed_m2()
+        before = journal.load()
+        control = Control(before)
+        old = control.config
+        calls, reads = list(backend.new_system.calls), list(backend.panel.reads)
+        with self.assertRaisesRegex(ContractError, 'VMRACK_FIXED_30_DAY_REQUIRED'):
+            manager.plan(self.monthly_revision(old), 'paused', ATTESTATIONS)
+
+        changed_interval = old.data
+        changed_interval.update(schema_version='vps-kit.traffic.config/v3', revision=2)
+        changed_interval['schedule']['interval_seconds'] = 29 * 86400
+        with self.assertRaisesRegex(ContractError, 'VMRACK_FIXED_30_DAY_REQUIRED'):
+            manager.plan(parse_config(canonical(changed_interval)), 'paused', ATTESTATIONS)
+
+        for new_anchor in ('2026-11-09T01:55:00Z', '2026-12-09T01:50:00Z'):
+            with self.subTest(anchor=new_anchor):
+                shifted = old.data
+                shifted['revision'] += 1
+                shifted['schedule'].update(anchor_utc=new_anchor, first_boundary_utc=new_anchor)
+                with self.assertRaisesRegex(ContractError, 'VMRACK_ANCHOR_BINDING'):
+                    manager.plan(parse_config(canonical(shifted)), 'paused', ATTESTATIONS)
+        with self.assertRaisesRegex(ContractError, 'ADVANCE_MONTHLY_ONLY'):
+            manager.advance_plan(confirmation(control, '2026-11-08T16:00:00Z'), ATTESTATIONS)
+        self.assertEqual((journal.load(), backend.new_system.calls, backend.panel.reads), (before, calls, reads))
+
+        valid = old.data
+        valid['revision'] += 1
+        valid['schedule']['timezone'] = 'America/Toronto'
+        plan = manager.plan(parse_config(canonical(valid)), 'paused', ATTESTATIONS)
+        manager.prepare(plan)
+        self.assertEqual(manager.apply(plan)['result'], 'INSTALLED_PAUSED')
+        current = Control(journal.load())
+        self.assertEqual(current.config.data, valid)
+        self.assertEqual(current.next_authorization(), control.next_authorization())
+        self.assertFalse(backend.panel.writes)
+
+    def test_m2_floor_rejects_saved_and_prepared_revisions_without_side_effects(self):
+        journal, backend, _, manager = self.managed_m2(
+            config(first='2026-12-09T01:50:00Z'), now='2026-10-11T01:30:00Z')
+        control = Control(journal.load())
+        self.assertEqual(control.legacy_import['history']['minimum_boundary_utc'], '2026-12-09T01:50:00Z')
+        below_floor = control.config.data
+        below_floor['revision'] += 1
+        below_floor['schedule']['first_boundary_utc'] = below_floor['schedule']['anchor_utc']
+        with self.assertRaisesRegex(ContractError, 'VMRACK_FIRST_TOO_EARLY'):
+            manager.plan(parse_config(canonical(below_floor)), 'paused', ATTESTATIONS)
+
+        # 模拟旧程序已经接受普通月历候选。新程序的 prepare 和 apply 均独立阻止它。
+        data = self.monthly_revision(control.config).data
+        data['schedule']['first_boundary_utc'] = '2026-12-09T01:50:00Z'
+        with patch.object(Control, 'validate_vmrack_schedule'):
+            plan = manager.plan(parse_config(canonical(data)), 'paused', ATTESTATIONS)
+        before = journal.load()
+        calls, reads = list(backend.new_system.calls), list(backend.panel.reads)
+        with self.assertRaisesRegex(ContractError, 'VMRACK_FIXED_30_DAY_REQUIRED'):
+            manager.prepare(plan)
+        self.assertEqual((journal.load(), backend.new_system.calls, backend.panel.reads), (before, calls, reads))
+
+        with patch.object(Control, 'validate_vmrack_schedule'):
+            manager.prepare(plan)
+        before = journal.load()
+        calls, reads = list(backend.new_system.calls), list(backend.panel.reads)
+        with self.assertRaisesRegex(ContractError, 'VMRACK_FIXED_30_DAY_REQUIRED'):
+            manager.apply(plan)
+        self.assertEqual((journal.load(), backend.new_system.calls, backend.panel.reads), (before, calls, reads))
+        self.assertFalse(backend.panel.writes)
+        self.assertEqual(manager.cancel(plan)['result'], 'PREPARED_CHANGE_CANCELLED')
+
+    def test_replay_blocks_vmrack_drift_and_paused_revision_can_restore_original_grid(self):
+        from vps_kit.traffic.commands import audit
+
+        journal, backend, deployment, manager = self.managed_m2()
+        clock = backend.clock
+        control = Control(journal.load())
+        early_boundary = '2026-11-08T16:00:00Z'
+        # 生成旧程序已可能写入的链，覆盖固定周期转月历、再提前到隔离下界以前的原始反例。
+        with patch.object(Control, 'validate_vmrack_schedule'):
+            month_plan = manager.plan(self.monthly_revision(control.config), 'paused', ATTESTATIONS)
+            manager.prepare(month_plan)
+            manager.apply(month_plan)
+            plan = manager.advance_plan(confirmation(Control(journal.load()), early_boundary), ATTESTATIONS)
+            manager.prepare(plan)
+            manager.apply(plan)
+            manager.resume()
+            clock.set(early_boundary)
+            self.assertEqual(execute(journal, lambda _: backend.panel, backend.new_system, clock)['result'], 'COMPLETED')
+
+        before = journal.load()
+        report = audit(Control(before))
+        self.assertEqual(report['last_completed_boundary_utc'], early_boundary)
+        self.assertEqual((report['eligibility'], report['eligibility_reason']), ('BLOCKED', 'VMRACK_FIXED_30_DAY_REQUIRED'))
+        verified = verify_setup(deployment, manager)
+        self.assertEqual(verified['execution_evidence'], 'RECORDED_COMPLETE')
+        self.assertEqual(verified['checks']['authorization']['code'], 'VMRACK_FIXED_30_DAY_REQUIRED')
+        self.assertEqual((verified['result'], verified['authorization_state'], verified['recovery_action']),
+                         ('VERIFY_FAIL', 'BLOCKED', 'REVIEW_DEPLOYMENT'))
+        posts = list(backend.panel.writes)
+        with self.assertRaisesRegex(ContractError, 'VMRACK_FIXED_30_DAY_REQUIRED'):
+            manager.advance_plan(confirmation(Control(before), '2026-12-08T15:00:00Z'), ATTESTATIONS)
+        with self.assertRaisesRegex(ContractError, 'VMRACK_FIXED_30_DAY_REQUIRED'):
+            execute(journal, lambda _: backend.panel, backend.new_system, clock)
+        with self.assertRaisesRegex(ContractError, 'VMRACK_FIXED_30_DAY_REQUIRED'):
+            manager.resume()
+        self.assertEqual((journal.load(), backend.panel.writes), (before, posts))
+
+        clock.set('2026-11-10T12:00:00Z')
+        drifted = Control(before)
+        restored = drifted.config.data
+        restored['revision'] += 1
+        restored['schedule'] = control.config.data['schedule']
+        with self.assertRaisesRegex(ContractError, 'SWITCH_SHORTENS_PERIOD'):
+            manager.plan(parse_config(canonical(restored)), 'paused', ATTESTATIONS)
+
+        restored_boundary = '2026-12-09T01:50:00Z'
+        restored['schedule']['first_boundary_utc'] = restored_boundary
+        repair_cfg = parse_config(canonical(restored))
+        with self.assertRaisesRegex(ContractError, 'VMRACK_SCHEDULE_REPAIR_PAUSED_ONLY'):
+            manager.plan(repair_cfg, 'enabled', ATTESTATIONS)
+        changed_budget = repair_cfg.data
+        changed_budget['provider']['amount'] = '601'
+        with self.assertRaisesRegex(ContractError, 'VMRACK_SCHEDULE_REPAIR_PAUSED_ONLY'):
+            manager.plan(parse_config(canonical(changed_budget)), 'paused', ATTESTATIONS)
+        self.assertEqual(journal.load(), before)
+
+        repair = manager.plan(repair_cfg, 'paused', ATTESTATIONS)
+        responses = copy.deepcopy(backend.panel.responses)
+        manager.prepare(repair)
+        self.assertEqual(manager.apply(repair)['result'], 'INSTALLED_PAUSED')
+        repaired = Control(journal.load())
+        self.assertEqual(repaired.ledgers, drifted.ledgers)
+        self.assertEqual(repaired.view.events[:len(before.events)], before.events)
+        self.assertEqual((backend.panel.responses, backend.panel.writes), (responses, posts))
+        self.assertEqual(repaired.next_authorization(), (2, utc(restored_boundary, 'TIME')))
+        manager.resume()
+        clock.set(repair['old_next_boundary_utc'])
+        self.assertEqual(execute(journal, lambda _: backend.panel, backend.new_system, clock)['result'],
+                         'BEFORE_FIRST_BOUNDARY')
+        self.assertEqual(backend.panel.writes, posts)
+        clock.set(restored_boundary)
+        self.assertEqual(execute(journal, lambda _: backend.panel, backend.new_system, clock)['result'], 'COMPLETED')
+        self.assertEqual(Control(journal.load()).next_authorization(), (3, utc('2027-01-08T01:50:00Z', 'TIME')))
 
     def test_m1_35_49_preserve_objects_and_reset_once_at_natural_boundary(self):
         for profile in ('VMRack-35','VMRack-49'):

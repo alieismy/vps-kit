@@ -1,6 +1,6 @@
 # vps-kit
 
-English | [简体中文（GitHub）](https://github.com/alieismy/vps-kit/blob/2bf16de1eb2b39dffc5679ce9d8ea1e906c5255a/README.zh-CN.md)
+English | [简体中文（GitHub 固定快照）](https://github.com/alieismy/vps-kit/blob/2bf16de1eb2b39dffc5679ce9d8ea1e906c5255a/README.zh-CN.md)
 
 [![CI](https://github.com/alieismy/vps-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/alieismy/vps-kit/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -51,7 +51,7 @@ When using the companion assets for the VMISS/VMRack first-installation manuals,
 
 ## Usage
 
-The a7 local candidate also provides controlled advancement of a monthly billing time through `traffic advance-plan → prepare → apply`, preserving task identity, current traffic counters, and history. `prepare` pauses scheduling; `apply` leaves it paused, and resumption requires an explicit `resume`. For VMISS Basic (a6 → a7), Core (a5 → a7), and moving the monthly boundary to midnight on the 22nd in Toronto, see the local, unpublished controlled advancement guide (`doc/schedule-advance.md`). Ordinary plans still prohibit advancement. The guide records operator-reported upgrades, schedule changes, resumption, and read-only checks as of 2026-11-07; those historical records do not establish current host state or acceptance of natural resets and provider billing alignment.
+The a7 candidate can move a monthly reset to an earlier time on the same local date with `traffic advance-plan → prepare → apply`. The task keeps its identity, counters, quotas, and history. `prepare` pauses scheduling. After `apply`, check the new boundary and use `resume` to enable the timer. The [monthly schedule guide](doc/schedule-advance.md) covers VMISS Basic (a6 → a7) and Core (a5 → a7). It records the operators’ checks through November 7, 2026, before the first scheduled reset.
 
 | Goal | Entry point | What happens |
 |---|---|---|
@@ -126,7 +126,7 @@ The `probe` command does not send HTTP requests, modify the panel or Xray, or ru
 
 For configuration changes, use revision+1 with `plan → prepare → apply`. For program updates, use a whole-package `--kind upgrade` transaction instead of overwriting the active directory. **A tool upgrade is not a panel upgrade**: a panel version change also requires a configuration revision and a review of fields/history; changing only the version string is insufficient.
 
-File rollback preserves the ledger and counters and leaves scheduling paused; it does not mean automation has resumed. For upgrading VMISS Basic from a6 or Core from a5 and controlled advancement of billing times, see the local, unpublished controlled advancement guide (`doc/schedule-advance.md`). For the general whole-package upgrade procedure, see the [CLI reference](doc/cli.md#7-已有受管-traffic-的整包升级).
+File rollback preserves the ledger and counters and leaves scheduling paused. Follow the [monthly schedule guide](doc/schedule-advance.md) for the VMISS a5/a6 upgrade, package checks, and plan confirmation. The [CLI reference](doc/cli.md#7-已有受管-traffic-的整包升级) covers the general whole-package upgrade procedure.
 
 ## Recorded requirements
 
@@ -140,7 +140,9 @@ The fixed-period requirements contain three entries. The third host's name is co
 | 2 | VMRack-49 | 2026-11-20 10:35:00 | `2026-11-20T02:35:00Z` |
 | 3 | **L1.VPS.1C1G.Base / VMRack-18** | **2026-11-16 10:05:00** | **`2026-11-16T02:05:00Z`** |
 
-All three use fixed `2592000`-second periods. The third host's next two boundaries are `2026-12-16 10:05:00` and `2027-01-15 10:05:00` in Singapore time, rather than the 16th of every month. Check the conversion offline:
+VMRack resets metered VPS traffic every 30 days from purchase or renewal. Use `fixed-interval` with `2592000` seconds and the provider-confirmed UTC anchor for all three hosts. For imported VMRack tasks, the tool enforces the original anchor and the earliest reset allowed at takeover. For a native installation, check the instance’s `traffic.reset_at` (Unix seconds). If the field is absent, confirm the reset time with VMRack before setting the anchor. [VMRack billing](https://www.vmrack.net/docs/vps/billing) · [Instance details](https://www.vmrack.net/developer/cloud-vps/cloud-vps-detail)
+
+From the third host's recorded anchor, the next two boundaries fall on December 16, 2026 and January 15, 2027 at 10:05:00 Singapore time. To check the conversion, run
 
 ```powershell
 python -B bin/vps-kit traffic anchor --local-time '2026-11-16 10:05:00' --timezone Asia/Singapore
@@ -192,7 +194,7 @@ The following documents are in Chinese.
 | [Documentation index](doc/README.md) | User documentation, implementation contracts, and historical records |
 | [CLI reference](doc/cli.md) | All commands, options, side effects, and result boundaries |
 | [3X-UI compatibility notes](doc/3x-ui-3.11.0-compatibility.md) | Exact version adaptation and verification boundaries |
-| Controlled advancement guide (local, unpublished) | `doc/schedule-advance.md`: upgrades from a5/a6 and advancement of monthly billing times; not included in this repository revision |
+| [Monthly schedule guide](doc/schedule-advance.md) | Verify the candidate package, upgrade from a5/a6, advance a monthly reset, and check the next authorized boundary |
 | [REALITY selection policy](doc/reality-target-strategy.md) | Candidate recommendation policy and commands across VPS hosts |
 | [Development and contributing](CONTRIBUTING.md) | Development environment, validation entry points, and CI boundaries |
 | [Changelog](CHANGELOG.md) | Version changes |

@@ -46,7 +46,9 @@ Linux 可将上述 `python` 换成 `python3`。源码入口及测试入口会关
 python -B tests/release_rollback.py --previous-package path/to/vps-kit-0.5.0a2.zip
 ```
 
-该独立入口固定校验原包 SHA256，缺包或摘要不符即失败，不自动下载，也不接受用当前源码修改版本号的替代包。它在临时目录模拟 a2 安装、完成一个账期、升级当前包并回退；随后用独立 Python 进程加载原版 a2 代码，校验新包、读取完整历史并执行部署审计，检查账本保留、无额外 POST 和暂停状态。旧代码仍拒绝原缺陷路径。通过标识为 `RELEASE_ROLLBACK_PASS`；文件读写是真实临时文件，Linux 权限、systemd 与面板仍是替身，不构成 VPS 运行验收。该检查需要外部提供历史 ZIP，因此不并入无需历史附件的 `tests/run.py`；交付前应分别报告两者结果。
+该入口按固定 SHA256 校验原包。它先在临时目录模拟安装、完成一期、升级与文件回退，再用独立 Python 进程加载原版代码，验证旧程序能读升级前的历史，且会拒绝含新能力的包与日志。回退检查覆盖账本保留、零额外面板 POST 和调度暂停。通过标识为 `RELEASE_ROLLBACK_PASS`。
+
+验证月历账期提前时，在同一条命令追加 `--previous-a6-package path/to/vps-kit-0.5.0a6.zip` 和 `--previous-a5-package path/to/vps-kit-0.5.0a5.zip`。它们分别覆盖 a6 的 VMISS Basic/Core，以及原始 a5 本地候选的 Core 首期前和已有一期账本两种起点。旧包由操作者独立提供，脚本逐一核对摘要。临时文件和旧版读取器为实物，时钟、systemd 和面板使用本地替身。此入口与无需旧包的 `tests/run.py` 分别报告结果。
 
 ## 提交问题或改动
 

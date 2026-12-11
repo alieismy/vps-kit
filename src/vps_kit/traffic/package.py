@@ -19,7 +19,7 @@ REQUIRED = {'bin/vps-kit', 'pyproject.toml', 'src/vps_kit/__init__.py', 'src/vps
 PUBLIC_ROOT_FILES = ('bin/vps-kit', 'pyproject.toml', 'README.md', 'LICENSE',
                      'SECURITY.md', 'CONTRIBUTING.md', 'CHANGELOG.md')
 PUBLIC_DOCS = (
-    'README.md', 'cli.md', '3x-ui-3.11.0-compatibility.md',
+    'README.md', 'cli.md', '3x-ui-3.11.0-compatibility.md', 'schedule-advance.md',
     'reality-dmit-los-angeles.md', 'reality-target-strategy.md', 'reality-vmrack-los-angeles.md',
     'l2-l3-isolated-acceptance-plan.md',
     'l2-l3-isolated-acceptance-review-20261024.md',
@@ -34,14 +34,15 @@ PUBLIC_DOCS = (
 VERSION = re.compile(r'0\.[0-9]+\.[0-9]+(?:a[0-9]+)?')
 OLD_CONTRACTS = ['config/v1', 'control/v1', 'ledger/v2', 'deployment/v1']
 A6_CONTRACTS = OLD_CONTRACTS + ['config/v2', 'fixed-30-day/v1', 'vmrack-import/v1', 'deployment/v2']
-CONTRACTS = A6_CONTRACTS + ['config/v3', 'fixed-days/v1']
-READABLE_CONTRACTS = (OLD_CONTRACTS, A6_CONTRACTS, CONTRACTS)
+A7_INITIAL_CONTRACTS = A6_CONTRACTS + ['config/v3', 'fixed-days/v1']
+CONTRACTS = A7_INITIAL_CONTRACTS + ['schedule-advance/v1']
+READABLE_CONTRACTS = (OLD_CONTRACTS, A6_CONTRACTS, A7_INITIAL_CONTRACTS, CONTRACTS)
 
 
 def format_upgrade(source, target):
     """仅允许已定义的向前能力边；集合顺序亦是历史契约的一部分。"""
-    return (source == OLD_CONTRACTS and target in (A6_CONTRACTS, CONTRACTS)
-            or source == A6_CONTRACTS and target == CONTRACTS)
+    return (source in READABLE_CONTRACTS and target in READABLE_CONTRACTS
+            and READABLE_CONTRACTS.index(source) < READABLE_CONTRACTS.index(target))
 
 
 def config_supported(config, contracts):
@@ -54,6 +55,8 @@ def history_supported(control, contracts):
     """旧运行器必须能读取已产生的全部配置及格式能力，不能只看现役配置。"""
     return (all(config_supported(c, contracts) for c in control.configs.values())
             and all(set(f['to_contracts']) <= set(contracts) for f in control.formats)
+            and (not any(t['reason'] == 'schedule-advance' for t in control.transitions)
+                 or 'schedule-advance/v1' in contracts)
             and (control.legacy_import is None or 'source_kind' not in control.legacy_import['history']
                  or 'vmrack-import/v1' in contracts))
 LAUNCHER = br'''#!/usr/bin/python3 -B

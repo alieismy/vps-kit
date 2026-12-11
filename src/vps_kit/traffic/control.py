@@ -2,8 +2,8 @@
 from copy import deepcopy
 
 from .calendar import next_boundary, stamp
-from .config import parse_config, uuid_value
-from .contracts import canonical, fields, integer, require, text, utc
+from .config import FIXED_SECONDS, parse_config, uuid_value
+from .contracts import ContractError, canonical, fields, integer, require, text, utc
 from .journal import JournalView, sha
 from .state import EXECUTION_SCHEMA, inspect_history, inspect_ledger
 
@@ -34,11 +34,49 @@ class Control:
         return self.configs[self.owner["active_revision"]]
 
     def ready(self):
+        self._ready()
+        self.validate_vmrack_schedule(self.config)
+
+    def ready_for_change(self, cfg, activation):
+        self._ready()
+        self.validate_vmrack_change(cfg, activation)
+
+    def _ready(self):
+        """历史重放保持原有结构约束，运行授权还须通过当前日历守卫。"""
         require(self.owner is not None and self.owner["status"] == "active", "OWNER_NOT_ACTIVE")
         require(self.maintenance is None or self.maintenance["stage"] in FINISHED, "MAINTENANCE_INCOMPLETE")
         require(not self.unresolved(), "HISTORY_UNRESOLVED")
         require(self.transitions and self.transitions[-1]["to_revision"] == self.owner["active_revision"],
                 "ACTIVE_AUTHORIZATION_MISMATCH")
+
+    def validate_vmrack_schedule(self, cfg):
+        if self.legacy_import is None:
+            return
+        from .sources import VMRACK
+        history = self.legacy_import['history']
+        if history.get('source_kind') != VMRACK:
+            return
+        schedule = cfg.data['schedule']
+        require(schedule.get('kind') == 'fixed-interval' and schedule['interval_seconds'] == FIXED_SECONDS,
+                'VMRACK_FIXED_30_DAY_REQUIRED')
+        require(schedule['anchor_utc'] == history['evidence']['provider_anchor_utc'], 'VMRACK_ANCHOR_BINDING')
+        require(utc(schedule['first_boundary_utc'], 'VMRACK_FIRST') >= utc(history['minimum_boundary_utc'], 'VMRACK_MINIMUM'),
+                'VMRACK_FIRST_TOO_EARLY')
+
+    def validate_vmrack_change(self, cfg, activation):
+        """仅允许旧活动日历漂移通过暂停且只修改日历的前进修订恢复。"""
+        self.validate_vmrack_schedule(cfg)
+        if self.legacy_import is None or self.owner is None:
+            return False
+        try:
+            self.validate_vmrack_schedule(self.config)
+        except ContractError:
+            old, new = self.config.data, cfg.data
+            scope = {'schedule', 'schema_version', 'revision'}
+            require(activation == 'paused' and all(new[k] == v for k, v in old.items() if k not in scope),
+                    'VMRACK_SCHEDULE_REPAIR_PAUSED_ONLY')
+            return True
+        return False
 
     def unresolved(self):
         return [p for p, s in self.ledgers.items() if s["completed_at"] is None
@@ -65,10 +103,10 @@ class Control:
             from .package import format_upgrade
             require(p['schema'] == 'vps-kit.format-transition/v1'
                     and format_upgrade(p['from_contracts'], p['to_contracts'])
-                    and len(self.formats) < 2
+                    and len(self.formats) < 3
                     and (not self.formats or self.formats[-1]['to_contracts'] == p['from_contracts']), 'FORMAT_TRANSITION')
             uuid_value(p['operation_id'])
-            self.ready()
+            self._ready()
             require(p['config_sha256'] == self.config.fingerprint and type(p['backup_sha256']) is str
                     and len(p['backup_sha256']) == 64 and all(c in '0123456789abcdef' for c in p['backup_sha256']), 'FORMAT_BINDING')
             self.formats.append(deepcopy(p))
@@ -198,7 +236,9 @@ class Control:
                         and (not self.owner or p["active_revision"] == self.owner["active_revision"] + 1), "REGISTRY_ACTIVATION_SEQUENCE")
             self.owner = deepcopy(p)
         elif kind == "transition":
-            fields(p, "operation_id from_revision to_revision previous_period_id next_period_id effective_boundary_utc old_next_boundary_utc reason", "TRANSITION_FIELDS")
+            advanced = type(p) is dict and p.get('reason') == 'schedule-advance'
+            fields(p, "operation_id from_revision to_revision previous_period_id next_period_id effective_boundary_utc old_next_boundary_utc reason"
+                   + (' advance_authorization' if advanced else ''), "TRANSITION_FIELDS")
             uuid_value(p["operation_id"])
             require(p["to_revision"] in self.configs and self.owner and p["to_revision"] == self.owner["active_revision"], "TRANSITION_REVISION")
             integer(p["next_period_id"], "TRANSITION_PERIOD", 1)
@@ -206,7 +246,7 @@ class Control:
             integer(p["to_revision"], "TRANSITION_REVISION", 1)
             if p["from_revision"] is not None:
                 integer(p["from_revision"], "TRANSITION_REVISION", 1)
-            require(p["reason"] in ("create", "change", "resume-skip", "resolve-future"), "TRANSITION_REASON")
+            require(p["reason"] in ("create", "change", "resume-skip", "resolve-future", "schedule-advance"), "TRANSITION_REASON")
             b = utc(p["effective_boundary_utc"], "TRANSITION_BOUNDARY")
             schedule = self.configs[p["to_revision"]].data["schedule"]
             from .config import schedule_validate
@@ -214,15 +254,21 @@ class Control:
             require(b >= utc(schedule["first_boundary_utc"], "TRANSITION_FIRST"), "TRANSITION_BEFORE_FIRST")
             if self.transitions:
                 old_period, old_boundary = self.next_authorization()
-                require(utc(p["old_next_boundary_utc"], "TRANSITION_OLD") == old_boundary and b >= old_boundary,
+                require(utc(p["old_next_boundary_utc"], "TRANSITION_OLD") == old_boundary and (advanced or b >= old_boundary),
                         "TRANSITION_SHORTENS_PERIOD")
+                if advanced:
+                    from .advance import validate_change, history_guard
+                    old_config = self.configs[self.transitions[-1]['to_revision']]
+                    require(validate_change(old_config, self.configs[p['to_revision']], old_boundary,
+                                            p['advance_authorization']) == b, 'ADVANCE_TRANSITION_BINDING')
+                    history_guard(self, old_period, b)
                 resolved_current = (old_period in self.ledgers and self.ledger_hashes[old_period] in self.resolutions)
                 require(old_period not in self.ledgers or resolved_current, "TRANSITION_UNRESOLVED_PERIOD")
                 if resolved_current:
                     resolution = self.resolutions[self.ledger_hashes[old_period]]
                     require(p["reason"] == "resolve-future" and b >= utc(resolution["not_before_boundary_utc"], "RESOLUTION_TIME"), "TRANSITION_RESOLUTION_BOUNDARY")
                 else:
-                    require(p["reason"] in ("change", "resume-skip"), "TRANSITION_REASON")
+                    require(p["reason"] in ("change", "resume-skip", "schedule-advance"), "TRANSITION_REASON")
                 expected = old_period + 1 if resolved_current else old_period
                 require(p["next_period_id"] == expected, "TRANSITION_PERIOD_SEQUENCE")
                 require(p["from_revision"] == self.transitions[-1]["to_revision"], "TRANSITION_PARENT")
@@ -239,6 +285,7 @@ class Control:
             require(self.maintenance and self.maintenance["stage"] not in FINISHED, "TRANSITION_OUTSIDE_MAINTENANCE")
             require(p["operation_id"] == self.maintenance["operation_id"], "TRANSITION_OPERATION")
             kind, stage = {"create": ("create", "installing"), "change": ("change", "installing"),
+                           "schedule-advance": ("change", "installing"),
                            "resume-skip": ("resume", "preparing"), "resolve-future": ("resolve", "preparing")}[p["reason"]]
             require((self.maintenance["kind"], self.maintenance["stage"]) == (kind, stage)
                     and not any(t["operation_id"] == p["operation_id"] for t in self.transitions), "TRANSITION_OPERATION_SEQUENCE")
@@ -254,7 +301,7 @@ class Control:
             require(p["program_sha256"] == self.owner["program_sha256"], "LEDGER_PROGRAM_BINDING")
             period = p["period_id"]
             if period not in self.ledgers:
-                self.ready()
+                self._ready()
                 expected, due = self.next_authorization()
                 require(period == expected and utc(p["boundary_utc"], "STATE_BOUNDARY") == due
                         and p["revision"] == self.owner["active_revision"], "LEDGER_NOT_AUTHORIZED")
@@ -314,5 +361,9 @@ def commit(journal, kind, payload, expected_head):
     event = {"schema_version": "vps-kit.traffic.event/v1", "sequence": len(view.events) + 1,
              "previous_sha256": view.events[-1]["sha256"] if view.events else None, "kind": kind, "payload": payload}
     raw = (canonical(event) + "\n").encode("utf-8")
-    Control(JournalView((*view.events, {**event, "sha256": sha(raw)}), None))
+    updated = Control(JournalView((*view.events, {**event, "sha256": sha(raw)}), None))
+    if kind == "revision":
+        updated.validate_vmrack_schedule(updated.configs[payload["config"]["revision"]])
+    elif kind == "transition" and payload["reason"] in ("create", "change", "schedule-advance"):
+        updated.validate_vmrack_schedule(updated.config)
     return Control(journal.append(kind, payload, expected_head))

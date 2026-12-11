@@ -1,5 +1,7 @@
 # P2 日历、控制记录、执行器与 timer 生命周期契约
 
+a7 本地候选增加 `advance-plan` 月历时刻提前入口和 `export-config` 活动配置导出。普通 `plan/v1` 沿用原有边界下限。专用 `plan/v2` 绑定商家确认、旧新配置摘要、同一本地日期及历史下界。证据中的 `Z` 与 `.000Z` 表示同一 UTC 整秒，日志保留原始证据。读取面板后，`prepare` 在写入维护意图前复核目标距当前时间严格大于 900 秒。`apply` 保持暂停，沿用现有配额，恢复调度须另行执行 `resume`。控制日志以 `schedule-advance` 记录授权，发行能力为 `schedule-advance/v1`。操作步骤见[受控提前指南](schedule-advance.md)，VMRack 接管的固定周期及锚点约束见[接管契约](vmrack-contract.md)。
+
 2026-11-06 本地扩展：`0.5.0a7` 未发布候选新增三阶段编排及非30天 config/v3；旧v1/v2、执行账本和自然边界POST契约不变。新入口仍调用本节的 prepare/apply/resume，明确区分配置完成与激活完成；参见 [三阶段入口](cli.md#三阶段入口a7-本地候选)。下面历史发布记录保留原范围。
 
 2026-11-05 发布说明：`0.5.0a6` Alpha 预发布收录下述 a4/a5 修复，配置、计划、历史格式和 POST 边界保持不变。a4/a5 仍为未发布本地候选；发布不代表真实首次安装或生产验收完成。最终验证见 [本版本发布说明](https://github.com/alieismy/vps-kit/releases/tag/v0.5.0a6)。

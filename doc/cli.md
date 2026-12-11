@@ -26,6 +26,8 @@ python -B bin/vps-kit reality probe --help
 | `traffic calendar / units --config …` | 下一唤醒、未来 24 个业务边界、首次允许边界 / 生成 unit | 离线输出，无系统命令或写入 |
 | `traffic anchor --local-time … --timezone …` | 无歧义的整秒本地锚点转 UTC | 离线计算，无写入或网络；不授予首期执行资格 |
 | `traffic plan --local … --save …` | 新建或 revision+1 候选、脱敏差异与摘要 | 只读系统，显式保存候选；不暂停、不清零 |
+| `traffic advance-plan --local --task … --evidence … --attestations … --save …` | 同一月历日期内提前时刻，生成 revision+1。适用于 VMISS 月历，VMRack 接管使用固定 30 天周期 | 保存计划后独立记录并核对语义摘要。`prepare` 在暂停前复核目标仍在未来 900 秒以外，`apply` 保持暂停，面板配额沿用原值 |
+| `traffic export-config --local --task … --save …` | 导出当前活动配置，供 a5/a6→a7 整包升级使用 | 只写新的受保护候选；不输出配置原文或凭据、不修改受管状态；部署守卫仍核对凭据摘要 |
 | `traffic prepare --local …` | 锁内复核、暂停目标 timer、备份、prepared | 本机维护记录与 timer；API 仅 GET |
 | `traffic apply --local …` | 改额后全量核对、提交修订和日历、安装 unit | 不改面板、不清零；是否恢复 timer 绑定已确认候选 |
 | `traffic preflight --local --out …` | a7交互或`--request`业务输入、只读发现、封装P2/P3计划 | 仅写新草稿/显式隐藏输入凭据，禁止受管路径；不暂停或改面板 |

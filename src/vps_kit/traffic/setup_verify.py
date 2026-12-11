@@ -150,6 +150,7 @@ def _authorization(control, info, now, synced, report):
     if control.maintenance is not None and control.maintenance['stage'] not in FINISHED:
         report['recovery_action'] = 'REVIEW_DEPLOYMENT'
         require(False, 'MAINTENANCE_INCOMPLETE')
+    control.validate_vmrack_schedule(control.config)
     require(synced is True, 'CLOCK_UNSYNCHRONIZED')
     if (now - due).total_seconds() >= WINDOW_SECONDS:
         report['authorization_state'], report['recovery_action'] = 'MISSED', 'REVIEW_AND_SKIP'

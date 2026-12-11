@@ -11,7 +11,7 @@ from .deploy_files import CURRENT, ENTRY, LIB, TOKEN, DeploymentLog
 from .execution import observe
 from .legacy import CONFIG as OLD_CONFIG, RUNNER as OLD_RUNNER, TOKEN as OLD_TOKEN, TIMER, SERVICE, RETIRED, R2_HASH, history, units
 from .maintenance import Maintenance, admissible, quiet, safe_system
-from .package import (LAUNCHER, inspect_manifest, sha, verify, A6_CONTRACTS, CONTRACTS,
+from .package import (LAUNCHER, inspect_manifest, sha, verify, READABLE_CONTRACTS,
                       config_supported, history_supported, format_upgrade)
 from .sources import paths, kind_of, plan_kind, VMRACK
 from .units import render
@@ -36,7 +36,7 @@ def validate_plan(plan):
     if plan['kind'] == 'migrate':
         paths |= {OLD_RUNNER, '/etc/systemd/system/'+TIMER, '/etc/systemd/system/'+SERVICE}
     if extended:
-        require(plan['release']['contracts'] in (A6_CONTRACTS, CONTRACTS), 'DEPLOY_EXTENSION_CAPABILITY')
+        require(plan['release']['contracts'] in READABLE_CONTRACTS[1:], 'DEPLOY_EXTENSION_CAPABILITY')
         if plan['kind'] == 'vmrack-migrate':
             from .sources import paths as source_paths
             from .vmrack_legacy import inspect_evidence
@@ -146,7 +146,7 @@ class Deployment:
              'old_system': source['system'] if source else None, 'before': images, 'source_images': source_images,
              'history': imported, 'release': manifest, 'old_release': old_release, 'package_sha256': package_sha,
              'credential_sha256': sha((token + '\n').encode()), 'next_boundary_utc': due, 'next_period_id': period}
-        if manifest['contracts'] in (A6_CONTRACTS, CONTRACTS):
+        if manifest['contracts'] in READABLE_CONTRACTS[1:]:
             p.update(schema='vps-kit.deployment.plan/v2', source={'kind': VMRACK} if latest and kind_of(latest['migration']) == VMRACK else None)
         return {**p, 'sha256': plan_hash(p)}
 

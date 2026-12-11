@@ -49,7 +49,7 @@ a6 发布了 a4/a5 的两项修复；a4/a5 保留为未发布本地候选，原�
 
 ## 使用方法
 
-a7 本地候选另提供受控的月账期时刻提前：`traffic advance-plan → prepare → apply`，保留任务身份、当前流量和历史；`prepare` 暂停调度，`apply` 保持暂停，恢复须单独 `resume`。VMISS Basic（a6 → a7）、Core（a5 → a7）的升级及每月 22 日 Toronto 零点调整步骤见 本地未发布的受控提前指南（`doc/schedule-advance.md`）；普通计划仍禁止提前。该指南记录了截至 2026-11-07 的操作者回传：升级、时间变更、恢复调度和只读复核已完成；这些历史记录不代表当前主机状态，也不证明自然重置或商家账期对齐已验收。
+a7 候选支持通过 `traffic advance-plan → prepare → apply` 将月历重置时刻提前到同一本地日期内，保留任务身份、流量计数、配额与历史。`prepare` 暂停调度。`apply` 完成后，先核对新边界，再用 `resume` 恢复 timer。[月历账期提前指南](doc/schedule-advance.md) 包含 VMISS Basic（a6 → a7）和 Core（a5 → a7）的操作步骤。指南中的现场记录截至 2026-11-07，覆盖首次自然重置前的操作者复核。
 
 | 你的目标 | 使用入口 | 会发生什么 |
 |---|---|---|
@@ -124,7 +124,7 @@ python -B bin/vps-kit reality probe --from-scanner candidates.csv --port 443 > p
 
 后续业务配置修改使用 revision+1 的 `plan → prepare → apply`；程序更新使用整包 `--kind upgrade`，不覆盖现役目录。**工具升级不等于面板升级**：面板版本变化还需配置修订和字段/历史复核，不能只改版本字符串放行。
 
-文件回退保留账本及计数，调度保持暂停，不表示自动化已经恢复。VMISS Basic 从 a6、Core 从 a5 升级及受控账期提前见 本地未发布的受控提前指南（`doc/schedule-advance.md`）；通用整包升级步骤见 [CLI 参考](doc/cli.md#7-已有受管-traffic-的整包升级)。
+文件回退保留账本和计数，调度保持暂停。VMISS a5/a6 升级的包校验、计划确认及后续步骤见[月历账期提前指南](doc/schedule-advance.md)。通用整包升级步骤见 [CLI 参考](doc/cli.md#7-已有受管-traffic-的整包升级)。
 
 ## 已登记需求
 
@@ -138,7 +138,9 @@ python -B bin/vps-kit reality probe --from-scanner candidates.csv --port 443 > p
 | 2 | VMRack-49 | 2026-11-20 10:35:00 | `2026-11-20T02:35:00Z` |
 | 3 | **L1.VPS.1C1G.Base / VMRack-18** | **2026-11-16 10:05:00** | **`2026-11-16T02:05:00Z`** |
 
-三台均沿用固定 `2592000` 秒周期。第三台后两次边界为新加坡时间 `2026-12-16 10:05:00`、`2027-01-15 10:05:00`，不是每月 16 日。可离线核对换算：
+VMRack 按流量计费的 VPS 自购买或续费日起，每 30 天重置流量包。三台均应使用 `fixed-interval`、`2592000` 秒和服务商确认的 UTC 锚点。对于已从 VMRack 旧脚本接管的任务，程序校验原始锚点和接管时确定的最早重置边界。原生安装时，请核对实例详情的 `traffic.reset_at`（Unix 时间戳，单位为秒）。若该字段缺失，先向 VMRack 确认重置时刻，再设置锚点。[VMRack 云服务器计费说明](https://www.vmrack.net/zh-CN/docs/vps/billing) · [实例详情接口](https://www.vmrack.net/zh-CN/developer/cloud-vps/cloud-vps-detail)
+
+从第三台登记的锚点推算，随后两次边界为新加坡时间 `2026-12-16 10:05:00` 和 `2027-01-15 10:05:00`。可用下列命令离线核对换算。
 
 ```powershell
 python -B bin/vps-kit traffic anchor --local-time '2026-11-16 10:05:00' --timezone Asia/Singapore
@@ -190,7 +192,7 @@ python -B bin/vps-kit traffic package-verify --package vps-kit-0.5.0a7.zip --exp
 | [文档索引](doc/README.md) | 使用文档、实现契约与历史记录 |
 | [CLI 参考](doc/cli.md) | 完整命令、参数、副作用与结果边界 |
 | [3X-UI 兼容性说明](doc/3x-ui-3.11.0-compatibility.md) | 精确版本适配与验证边界 |
-| 受控提前指南（本地未发布） | `doc/schedule-advance.md`：a5/a6 升级与月账期时刻提前；不包含在本次仓库版本中 |
+| [月历账期提前指南](doc/schedule-advance.md) | 核验候选包、从 a5/a6 升级、提前月历重置时刻并核对下一授权边界 |
 | [REALITY 选择策略](doc/reality-target-strategy.md) | 候选推荐策略与跨 VPS 命令 |
 | [开发与贡献](CONTRIBUTING.md) | 开发环境、验证入口与 CI 边界 |
 | [变更记录](CHANGELOG.md) | 版本变化 |

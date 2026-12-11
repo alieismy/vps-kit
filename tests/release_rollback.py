@@ -18,12 +18,17 @@ from support import config_data
 from vps_kit.traffic.config import parse_config
 from vps_kit.traffic.contracts import ContractError, canonical, digest
 from vps_kit.traffic.control import Control
+from vps_kit.traffic.deploy_files import TOKEN
 from vps_kit.traffic.execution import execute
+from vps_kit.traffic.maintenance import Maintenance
+from vps_kit.traffic.calendar import anchor_from_local, stamp
 from vps_kit.traffic.package import build, sha, verify
 
 # 独立取得的原始发布物。旧代码来自这些原字节，不改标签或重打旧包。
 # https://github.com/alieismy/vps-kit/releases/tag/v0.5.0a2
 A2_SHA256 = 'b091d9f1ef7db47142efcbd37a81e42865682d5fd1e39e049f5b97e588c6445f'
+# VMISS Core 留存的 a5 本地候选，未作为 GitHub Release 发布。
+A5_SHA256 = '5f7240cd7d25308107591dcbf3267790fb3f1bf411b434db257e9c95d0f22466'
 # https://github.com/alieismy/vps-kit/releases/tag/v0.5.0a6
 A6_SHA256 = 'f426ecf4cc605947f48989d0185ae1985223b53eb8a64757cf3b28f285209bcf'
 
@@ -69,7 +74,8 @@ old_manifest, _ = verify(old_raw, payload['old_sha256'])
 before = Control(JournalView(tuple(payload['baseline_events']), payload['baseline_head']))
 assert digest(before.ledgers) == payload['ledgers_sha256']
 assert before.config.fingerprint == payload['baseline_config_sha256']
-assert before.ledgers and all(s['completed_at'] for s in before.ledgers.values())
+assert len(before.ledgers) == payload['completed_periods']
+assert all(s['completed_at'] for s in before.ledgers.values())
 
 # 保留原白名单拒绝分支：使用旧包自身manifest避免被能力错误提前拦截。
 bad = dict(old_manifest, files=dict(old_manifest['files']))
@@ -163,6 +169,7 @@ def verify_old_release(root, old_path, expected, version, new_path, new_raw, new
                         'first_boundary_utc': '2027-03-01T15:44:25Z'}
     v3 = parse_config(canonical(data))
     payload = {'old_package': str(old_path.absolute()), 'old_sha256': expected, 'old_version': version,
+               'completed_periods': 1,
                'new_package': str(new_path), 'new_manifest': new_manifest, 'model': str(model),
                'baseline_events': baseline.events, 'baseline_head': baseline.head,
                'baseline_config_sha256': cfg.fingerprint, 'ledgers_sha256': digest(ledgers),
@@ -174,16 +181,112 @@ def verify_old_release(root, old_path, expected, version, new_path, new_raw, new
             'deployment_history_preserved': True, 'extra_panel_posts': 0, 'old_reads_changed_files': False}
 
 
+def verify_schedule_advance(root, old_path, expected, new_path, new_raw, new_manifest,
+                            instance, old_time, completed_periods):
+    """旧包与旧读取器使用原始字节，在本地模型中覆盖首期和已有账本两种升级起点。"""
+    old_raw = old_path.read_bytes()
+    old_manifest, old_files = verify(old_raw, expected)
+    root.mkdir()
+    model = root / 'advance'
+    model.mkdir()
+    data = config_data('3.11.0')
+    data['schedule']['time'] = old_time
+    first_date = '2026-10-22' if completed_periods else '2026-11-22'
+    data['schedule']['first_boundary_utc'] = anchor_from_local(first_date + ' ' + old_time, 'America/Toronto')
+    cfg = parse_config(canonical(data))
+    cfg, fs, clock, journal, backend, deployment = harness(model, cfg)
+    clock.set('2026-10-20T12:00:00Z')
+    initial = deployment.plan('install', cfg, old_raw, expected, TOKEN_A, 'enabled', ATTESTATIONS)
+    deployment.apply(initial, old_raw, TOKEN_A)
+    if completed_periods:
+        clock.set(cfg.data['schedule']['first_boundary_utc'])
+        execute(journal, lambda _: backend.panel, backend.new_system, clock)
+    clock.set('2026-11-07T12:00:00Z')
+    # 模拟新周期已使用的流量，管理事务不能清零或恢复成旧快照。
+    for response in backend.panel.responses.values():
+        obj = response.get('obj')
+        if isinstance(obj, list):
+            for row in obj:
+                if 'up' in row:
+                    row.update(up=123, down=456)
+        elif isinstance(obj, dict) and 'up' in obj:
+            obj.update(up=23, down=45)
+    usage = copy.deepcopy(backend.panel.responses)
+    credential_image = fs.image(TOKEN)
+    baseline = journal.load()
+    ledgers = copy.deepcopy(Control(baseline).ledgers)
+    prefix = fingerprints(journal.root / 'records')
+    posts = list(backend.panel.writes)
+    upgrade = deployment.plan('upgrade', cfg, new_raw, sha(new_raw), None, 'paused', ATTESTATIONS)
+    deployment.apply(upgrade, new_raw)
+    control = Control(journal.load())
+    old_due = stamp(control.next_authorization()[1])
+    proof = {'schema': 'vps-kit.traffic.advance-evidence/v1', 'task_id': cfg.data['task_id'],
+             'expected_revision': cfg.data['revision'], 'old_boundary_utc': old_due,
+             'new_boundary_utc': '2026-11-22T05:00:00Z', 'provider_schedule_confirmed': True,
+             'reason': 'SYNTHETIC provider midnight change'}
+    manager = Maintenance(journal, backend.new_system, lambda _: backend.panel, clock)
+    plan = manager.advance_plan(proof, ATTESTATIONS)
+    manager.prepare(plan)
+    manager.apply(plan)
+    control = Control(journal.load())
+    assert control.config.data['task_id'] == cfg.data['task_id'] and control.config.data['revision'] == 2
+    assert control.next_authorization()[0] == completed_periods + 1
+    assert stamp(control.next_authorization()[1]) == proof['new_boundary_utc']
+    assert control.ledgers == ledgers and backend.panel.responses == usage and backend.panel.writes == posts
+    assert fs.image(TOKEN) == credential_image
+    assert journal.load().events[:len(baseline.events)] == baseline.events
+    after = fingerprints(journal.root / 'records')
+    assert all(after[name] == value for name, value in prefix.items())
+    head, images = journal.load().head, {p: fs.image(p) for p in upgrade['before']}
+    try:
+        deployment.rollback(upgrade['operation_id'], cfg.data['task_id'])
+    except ContractError as error:
+        assert error.code == 'ROLLBACK_CONFIG_CHANGED'
+    else:
+        raise AssertionError('配置修订后不得恢复旧程序文件')
+    assert journal.load().head == head and images == {p: fs.image(p) for p in images}
+    assert backend.new_system.timer == 'paused'
+    v3 = cfg.data
+    v3['schema_version'] = 'vps-kit.traffic.config/v3'
+    payload = {'old_package': str(old_path.absolute()), 'old_sha256': expected, 'old_version': old_manifest['version'],
+               'completed_periods': completed_periods,
+               'new_package': str(new_path), 'new_manifest': new_manifest, 'model': str(model),
+               'baseline_events': baseline.events, 'baseline_head': baseline.head,
+               'baseline_config_sha256': cfg.fingerprint, 'ledgers_sha256': digest(ledgers),
+               'current_events': journal.load().events, 'current_head': journal.load().head, 'v3_config': v3}
+    child_result = old_reader(root, old_files, payload, model)
+    manager.resume()
+    clock.set(proof['new_boundary_utc'])
+    execute(journal, lambda _: backend.panel, backend.new_system, clock)
+    after_posts = list(backend.panel.writes)
+    assert len(after_posts) > len(posts)
+    clock.set(old_due)
+    assert execute(journal, lambda _: backend.panel, backend.new_system, clock)['result'] == 'NOT_DUE'
+    assert backend.panel.writes == after_posts
+    assert stamp(Control(journal.load()).next_authorization()[1]) == '2026-12-22T05:00:00Z'
+    return {'instance': instance, 'previous_version': old_manifest['version'], 'completed_periods': completed_periods,
+            'old_authorized_boundary_utc': old_due,
+            'new_boundary_utc': proof['new_boundary_utc'], 'task_and_usage_preserved': True,
+            'history_bytes_preserved': True, 'management_extra_posts': 0,
+            'old_time_duplicate_reset': False, 'old_reader': child_result,
+            'rollback_after_revision': 'ROLLBACK_CONFIG_CHANGED', 'evidence': 'LOCAL_MODEL_WITH_REAL_OLD_CODE'}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--previous-package', type=Path, required=True,
                         help='原版v0.5.0a2.zip，按固定已知摘要校验；不自动下载')
     parser.add_argument('--previous-a6-package', type=Path,
                         help='可选原版v0.5.0a6.zip，按固定已知摘要校验；不自动下载')
+    parser.add_argument('--previous-a5-package', type=Path,
+                        help='可选原始 a5 本地候选 ZIP，验证 VMISS Core 首期和已有账本升级')
     args = parser.parse_args()
     releases = [('0.5.0a2', args.previous_package, A2_SHA256)]
     if args.previous_a6_package:
         releases.append(('0.5.0a6', args.previous_a6_package, A6_SHA256))
+    if args.previous_a5_package:
+        releases.append(('0.5.0a5', args.previous_a5_package, A5_SHA256))
     # 在构建或产生模型之前验证所有旧原包，错误原包不能部分通过。
     for version, path, expected in releases:
         manifest, _ = verify(path.read_bytes(), expected)
@@ -196,9 +299,17 @@ def main():
         new_manifest, _ = verify(new_raw, sha(new_raw))
         results = [verify_old_release(root / version, path, expected, version, new_path, new_raw, new_manifest)
                    for version, path, expected in releases]
+        advances = ([verify_schedule_advance(root / instance, args.previous_a6_package, A6_SHA256,
+                                             new_path, new_raw, new_manifest, instance, old_time, 1)
+                     for instance, old_time in (('Basic', '15:44:25'), ('Core', '17:41:14'))]
+                    if args.previous_a6_package else [])
+        core_advances = ([verify_schedule_advance(root / f'Core-a5-{count}', args.previous_a5_package, A5_SHA256,
+                                                  new_path, new_raw, new_manifest, 'Core', '17:41:14', count)
+                          for count in (0, 1)] if args.previous_a5_package else [])
         print(json.dumps({'result': 'RELEASE_ROLLBACK_PASS', 'new_version': new_manifest['version'],
                           'new_package_sha256': sha(new_raw), 'previous_releases': results,
                           'a6_old_reader': 'TESTED' if args.previous_a6_package else 'NOT_PROVIDED',
+                          'a6_schedule_advance': advances, 'a5_schedule_advance': core_advances,
                           'evidence': 'LOCAL_MODEL_WITH_REAL_OLD_CODE',
                           'linux_systemd_panel_integration': 'NOT_TESTED',
                           'normal_old_runtime_after_new_format': 'REJECTED_AS_REQUIRED'}))
