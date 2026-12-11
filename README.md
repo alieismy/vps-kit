@@ -1,6 +1,6 @@
 # vps-kit
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文（GitHub）](https://github.com/alieismy/vps-kit/blob/2bf16de1eb2b39dffc5679ce9d8ea1e906c5255a/README.zh-CN.md)
 
 [![CI](https://github.com/alieismy/vps-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/alieismy/vps-kit/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -9,7 +9,7 @@ English | [简体中文](README.zh-CN.md)
 
 The repository includes Python source, synthetic tests, offline packaging tools, and operating documentation. It does not install or upgrade 3X-UI/Xray, create proxy nodes, or change the provider's traffic billing. Traffic resets affect **3X-UI panel counters**.
 
-> This README is translated from the [Chinese README](README.zh-CN.md). The documentation under `doc/` is in Chinese.
+> The Chinese original is `README.zh-CN.md` in the source tree. The documentation under `doc/` is in Chinese.
 
 **Version: source `0.5.0a7` is an unpublished local candidate; the download is `0.5.0a6` Alpha.** See [Project status](#project-status).
 
