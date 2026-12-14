@@ -1,6 +1,6 @@
-# a7 受控月账期提前与 VMISS 历史记录
+# a8 受管升级、受控月账期提前与 VMISS 历史记录
 
-适用：已受管安装 0.5.0a5 或 0.5.0a6 的 Linux VPS。先升级至已核验且具备 schedule-advance/v1 的 0.5.0a7 本地候选，再操作。
+适用于已受管安装 0.5.0a5、0.5.0a6 或 0.5.0a7 的 Linux VPS。下列命令绑定 0.5.0a8 Alpha 预发布包，需事先取得目标主机的操作授权。**仅升级程序时，到第 2 节末核验并按原调度状态决定是否恢复即可。** 已提前的任务不重复提前。第 3 节及之后的变更只适用于另有授权的月账期调整。
 
 ## 行为与授权边界
 
@@ -14,16 +14,16 @@ apply 继续沿用原 P2 安装可用性门槛：入口和非 hold Client 必须
 
 新 `plan/v2` 和 `schedule-advance` transition 保存授权证据、旧/新配置摘要、确认时间、操作身份、周期及旧/新边界；语义摘要绑定整个计划。prepare 锁内重算，apply 再核对，历史重放独立验证。旧记录不被覆盖，当前 period 不变，下一次自然边界成功后才递增；旧下午时刻不会产生第二次重置机会。
 
-发行能力新增 `schedule-advance/v1`。a5/a6 配置 v1/v2 和历史仍可读取，升级不把配置改成 v3。**升级必须先使用原活动配置，之后再生成提前修订。** a5/a6 原程序拒绝新能力历史；升级后的文件回退不代表可恢复旧版本自动化。之前已经安装另一份 a7 的同版本替换不在本指南范围，会被 `DEPLOY_RELEASE_ALREADY_ACTIVE` 或已有发行目录校验阻止，不能覆盖目录绕过。
+a8 沿用历史 VMISS a7 的 `schedule-advance/v1`。a5/a6 配置 v1/v2 和历史仍可读取，升级不把配置改成 v3。**升级必须使用原活动配置。** a5/a6 原程序拒绝新能力历史，文件回退不能恢复其自动化。其他 a7 构建须按实际能力和摘要判断兼容性。相同版本替换会被 `DEPLOY_RELEASE_ALREADY_ACTIVE` 或已有发行目录校验阻止，不能覆盖目录绕过。若接管历史已偏离 VMRack 原固定周期或锚点，先停止升级并按[接管契约](vmrack-contract.md)核查，禁止伪造历史或放宽校验。
 
 ## 1. 上传并核验独立候选
 
-当前候选使用构建者单独交付的 ZIP 和预期 SHA256。接收方通过独立可信记录核对该摘要，例如构建输出或已核对的交付清单。上传文件名统一为 `candidate.zip`。不要把服务器上现算的摘要当成预期值。2026-11-07 的历史 ZIP 有独立摘要，见文末。当前候选与历史 ZIP 可能使用相同版本号，须按摘要区分。
+下载 [v0.5.0a8 发布页](https://github.com/alieismy/vps-kit/releases/tag/v0.5.0a8)的 `vps-kit-0.5.0a8.zip` 和对应校验文件。从发布页正文或独立可信交付记录取得 ZIP 的预期 SHA256 并核对。GitHub 自动生成的 `Source code` 归档不能代替程序包。上传文件名统一为 `candidate.zip`。不要把服务器上现算的摘要当成预期值。2026-11-07 的历史 ZIP 有独立摘要，见文末。旧工作目录和旧计划只服务原操作。
 
 首次开始时，在 root 下创建一个**新**工作目录并上传 ZIP。每次重新登录后，重新定义下面的 `advance_work` 和 `advance`。首次创建及保存摘要只做一次，接续时复用原目录和记录。
 
 ```bash
-advance_work=/root/vps-kit-a7-advance
+advance_work=/root/vps-kit-a8-advance
 advance() { python3 -I -B "$advance_work/guide.py" "$advance_work" "$@"; }
 ```
 
@@ -69,7 +69,7 @@ from zipfile import ZipFile
 from zoneinfo import ZoneInfo
 
 INSTALL = Path('/usr/local/lib/vps-kit')
-VERSION = '0.5.0a7'
+VERSION = '0.5.0a8'
 
 
 def require(condition, message):
@@ -188,7 +188,7 @@ def run(work, action, *args):
         entry = verify_tree(active_directory() if active else work / 'kit', archive,
                             extract=action == 'extract')
     if action in ('extract', 'verify'):
-        print('A7_ENTRY_READY')
+        print('CANDIDATE_ENTRY_READY', VERSION)
         return 0
     require(action in ('kit', 'active', 'deployment-apply', 'prepare', 'apply', 'cancel'), '未知操作')
     return subprocess.run([sys.executable, '-I', '-B', str(entry), *args]).returncode
@@ -206,7 +206,7 @@ PY_GUIDE
 )
 ```
 
-先确认目标目录和 ZIP 的来源。首次用 `advance extract`，已有 `kit` 或重新登录用 `advance verify`。两者输出 `A7_ENTRY_READY` 才继续。已有目录校验失败时保留现场。切勿为了通过校验补写或移走其中的文件。后续命令会再次核对实际使用的发行目录。
+先确认目标目录和 ZIP 的来源。首次用 `advance extract`，已有 `kit` 或重新登录用 `advance verify`。两者输出 `CANDIDATE_ENTRY_READY 0.5.0a8` 才继续。已有目录校验失败时保留现场。切勿为了通过校验补写或移走其中的文件。后续命令会再次核对实际使用的发行目录。
 
 按下列步骤先取任务 ID，再从版本链接判断走升级或接续路径。下面的 `task_id` 在同一终端后续步骤会复用，重连后重新取值。一个工作目录只服务一台主机的一次操作。
 
@@ -227,11 +227,12 @@ fi
   set -eu
   installed=$(readlink /usr/local/lib/vps-kit/current)
   case "$installed" in
-    releases/0.5.0a5|releases/0.5.0a6)
+    releases/0.5.0a5|releases/0.5.0a6|releases/0.5.0a7)
+      /usr/local/bin/vps-kit traffic deployment-audit --local
       /usr/local/bin/vps-kit traffic audit --local --task "$task_id"
       /usr/local/bin/vps-kit traffic check --local --task "$task_id"
       ;;
-    releases/0.5.0a7)
+    releases/0.5.0a8)
       advance active traffic deployment-audit --local
       advance active traffic audit --local --task "$task_id"
       ;;
@@ -243,7 +244,7 @@ fi
 )
 ```
 
-现役应为 a5 或 a6，`CONTROL_CONTRACT_VALID` 和 `READONLY_CHECK_PASS` 均通过，维护为 `complete`，`unresolved_periods=[]`，`eligibility=FUTURE`。已为 a7 则先走接续审计，禁止重复升级。
+现役应为 a5、a6 或 a7，部署和维护均为 `complete`，`CONTROL_CONTRACT_VALID` 和 `READONLY_CHECK_PASS` 均通过，`unresolved_periods=[]`，`eligibility=FUTURE`。记录原版本、任务、修订、下一授权周期和边界、最近完成记录及 timer 状态。`deployment-audit` 检查活动发行目录并返回 `version`，原 ZIP 摘要须从原交付记录独立核对。缺失时标为未知，不按版本号推断某一历史构建。已为 a8 则先走接续审计，禁止重复升级。
 
 ## 2. 导出活动配置并生成升级计划
 
@@ -259,7 +260,7 @@ fi
 )
 ```
 
-仍为 a5/a6 时，独立候选先只读导出现役配置，保存为新的受保护文件。不要修改导出内容。
+仍为 a5/a6/a7 时，用独立候选只读导出现役配置，保存为新的受保护文件。不要修改导出内容。
 
 ```bash
 advance kit traffic export-config --local --task "$task_id" --save "$advance_work/current-config.json"
@@ -294,8 +295,11 @@ advance deployment-apply
   advance active traffic deployment-audit --local
   advance active traffic audit --local --task "$task_id"
   advance active traffic check --local --task "$task_id"
+  advance active traffic verify --local --task "$task_id"
 )
 ```
+
+**只升级程序时在此分流。** 核对 `VERIFY_PASS`、`timer_state=paused`、任务和修订、下一授权周期和边界、完成记录均符合预期。原来暂停的任务保持暂停。原来运行且已获恢复授权的任务，单独执行第 4 节的 `advance active traffic resume --local --task "$task_id"` 和第 4.1 节只读复核，预期边界仍为升级前的授权值。跳过提前计划、prepare 和 apply。任一核验失败时先审计，不自动恢复或重试。
 
 ## 3. 保存本机提前证据并生成计划
 
@@ -387,8 +391,8 @@ journalctl --unit="vps-kit-traffic-${task_id:?请先读取本机任务 ID}.servi
 
 | 观察到的状态 | 接续 |
 |---|---|
-| 现役 a5/a6、部署及维护均 complete | 不重复创建现有候选。确认原活动配置及已核对的升级计划后，续接第 2 节 |
-| 已激活指定 a7，部署和维护均 complete，仍为旧授权边界 | 第 3 节；核对现存审计、证据与计划，仅补未完成步骤 |
+| 现役 a5/a6/a7、部署及维护均 complete | 不重复创建现有候选。确认原活动配置及已核对的升级计划后，续接第 2 节 |
+| 已激活指定 a8，部署和维护均 complete，仍为旧授权边界 | 仅升级时按第 2 节末核验。另有提前授权才进入第 3 节，核对现有证据与计划，仅补未完成步骤 |
 | 维护为 prepared | 使用已确认的提前计划 `advance apply`，或 `advance cancel` |
 | 新边界正确、维护 complete、timer 暂停 | 从第 4 节只读验证开始，确认后单独 resume |
 | 新边界正确、timer waiting | 只读复核，若边界已过则按第 5 节验收 |
@@ -398,13 +402,15 @@ journalctl --unit="vps-kit-traffic-${task_id:?请先读取本机任务 ID}.servi
 
 - 计划尚未 prepare，原任务保持原状。计划过期或现场变化时，保留原工作目录和证据。另建工作目录，重新绑定已核验候选、审计现场并独立确认新计划。
 - 已 prepared 且尚未安装时，`advance cancel` 保留配置与流量历史，timer 持续暂停。apply 的只读预检失败后先审计，只有仍为 prepared 才按原因处理或取消。
-- 升级后、尚无后续配置修订和新程序执行账本时，现有 `deployment-rollback` 可能只允许文件退出，报告 `FILES_RESTORED_AUTOMATION_PAUSED`、`active_release=null`。旧程序无法接管新格式历史。
+- 回退需要单独授权并满足最近操作、配置、文件和历史守卫。成功应返回 `FILES_RESTORED_AUTOMATION_PAUSED`、`history_preserved=true`。用独立候选执行 `advance kit traffic deployment-audit --local` 核对恢复结果，并单独确认 timer 仍暂停。回退后不能再用绑定 a8 的 `advance active` 启动旧版本。
+  - 若原包能读取全部现有历史，例如本页带 `schedule-advance/v1` 的历史 a7，预期 `incompatible_format_file_exit=false`，审计的 `version` 恢复为原值。用恢复后的受管入口复核原任务、修订、下一授权边界和历史。自动调度不会自行恢复。
+  - 若原包无法读取新格式历史，例如 a5、a6 或仅支持到 `fixed-days/v1` 的早期 a7，且没有新程序执行账本，可能只允许文件退出。此时 `incompatible_format_file_exit=true`、审计的 `version=null`。旧程序不得恢复调度。有不兼容的新程序执行账本时回退会被拒绝。
 - 提前配置提交后，原升级操作的回退在改动文件前报 `ROLLBACK_CONFIG_CHANGED`。保留日志与新修订。若需恢复较晚时刻，重新评审下一普通修订。
 - 导出、证据、计划、审计及部署备份保留在 root 受保护目录。对外提供核验结果时隐藏主机或任务标识及配置原文。
 
 ## 2026-11-07 VMISS Basic / Core 历史记录
 
-历史交付为 125 个载荷文件的 a7 ZIP，固定 SHA256 为 `43289a5fa0cabf3bf2812f4f6df7bf82430edc925a78e7329456e1897be6b318`。ZIP 原字节及包内旧版指南保留。包外 r2 补充了 Core a5 起点及只读验收。当前源码候选使用第 1 节的包外摘要。若要复核历史安装，使用专用工作目录和上述历史摘要绑定原 ZIP，仅执行只读检查。已有同版本历史安装不能经本指南就地换成同名的当前候选。
+历史交付为 125 个载荷文件的 a7 ZIP，固定 SHA256 为 `43289a5fa0cabf3bf2812f4f6df7bf82430edc925a78e7329456e1897be6b318`。ZIP 原字节及包内旧版指南保留。包外 r2 补充了 Core a5 起点及只读验收。若要复核历史安装，使用原 a7 对应的指南、专用工作目录和上述历史摘要绑定原 ZIP，仅执行只读检查。本页第 1 节的入口严格绑定 a8，不能用于启动历史 a7。
 
 ### 两台的目标
 

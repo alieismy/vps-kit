@@ -64,7 +64,7 @@ Cloudflare AS13335、Cloudflare 响应头和已有代理头线索不因同 ASN �
 
 ### 配对、域名与必要待验项分别表达
 
-推荐报告升级为 `vps-kit.reality-recommendation/v2`，策略版本为 `same-asn-after-technical-gates/v2`。这是尚未发布的新入口的报告契约修订；旧 probe/discover/verify 契约不变。不要继续把此前推荐报告 v1 中的 `ipv4_domain_coverage=PASS` 当作完整域名合格证明。
+推荐报告升级为 `vps-kit.reality-recommendation/v2`，策略版本为 `same-asn-after-technical-gates/v2`。a8 预发布包采用这一版推荐报告，旧 probe/discover/verify 契约不变。不要继续把此前推荐报告 v1 中的 `ipv4_domain_coverage=PASS` 当作完整域名合格证明。
 
 先对每个 IP 配对完成包括耗时、Cloudflare ASN、多起源 ASN 等在内的完整技术策略判定，再聚合至 `ranking.domain_assessments[域名]`。短名单及每个已执行配对也携带相同的 `domain_ipv4` 摘要。
 
@@ -175,7 +175,7 @@ print('未完成配对:', data['verification']['pending_candidates'])
 PY
 ```
 
-最终 JSON 包含 `discovery`、`verification`、`ranking.shortlist` 及所有已执行配对的 `ranking.evaluations`。下载这个文件，并附运行主机/城市、出口路径、正常完成或中断说明即可。它包含输入 VPS IP，分享前如需脱敏只修改副本，不改原始证据。不要加入旧手册的报告 ZIP 白名单，作为独立文件发送。
+最终 JSON 包含 `discovery`、`verification`、`ranking.shortlist` 及所有已执行配对的 `ranking.evaluations`。原始报告含 VPS IPv4、定位及查询地址。下载后保留原件，按[离线导出说明](cli.md#离线导出分享副本)在本地 a8 目录生成新文件，复核后再决定分享范围。分享副本保留候选和测量信息，运行主机、城市、出口路径等补充说明也可能识别主机。请将副本作为独立文件，勿加入旧手册的 ZIP 白名单。
 
 断线后先用 `ps -ww -eo pid,etime,args` 查找本次 `reality recommend` 进程，再检查报告；不要在旧进程仍运行时重跑。恢复时手动将 `ReportDir` 设为先前记录的目录。基础实现不提供断点恢复，空/损坏报告保留，确需重跑时另建新目录。
 

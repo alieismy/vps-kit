@@ -1,13 +1,12 @@
 """合并有限线索，分别输出同 ASN 和附近机构候选；不把发现当成验证。"""
 import urllib.parse
 
+from . import DISCOVERY_SCHEMA as SCHEMA, BROAD_SCHEMA
 from .inputs import ProbeError, dns_name
 from .probe import timestamp
 from .sources import MIRRORS, MIRROR_MASTER, INSTITUTION_TYPES, coordinates, distance_km, public_ipv4
 
 
-SCHEMA = 'vps-kit.reality-candidates/v1'
-BROAD_SCHEMA = 'vps-kit.reality-candidates/v2'
 GENERAL_SEEDS = (
     ('dl.google.com', 'https://github.com/XTLS/REALITY'),
     ('www.microsoft.com', 'https://www.microsoft.com/'),

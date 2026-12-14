@@ -53,6 +53,16 @@ def dns_name(value):
     raise ProbeError('DNS_NAME_INVALID')
 
 
+def public_ipv4(value):
+    try:
+        ip = ipaddress.ip_address(value)
+        if ip.version == 4 and ip.is_global and not ip.is_multicast:
+            return str(ip)
+    except (ValueError, TypeError):
+        pass
+    raise ProbeError('PUBLIC_IPV4_REQUIRED')
+
+
 def ip_literal(value):
     # 不接受带 scope 的 IPv6：报告必须能直接标识本次连接的地址。
     if '%' in value:

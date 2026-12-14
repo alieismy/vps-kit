@@ -1,8 +1,8 @@
 # CLI 参考
 
-当前版本为 `0.5.0a6`，Alpha 预发布，包含 a4 的 GUID 修复与 a5 的首次安装空匹配修复，精确适配官方 `3.7.0`、`3.10.2`、`3.11.0`。本页下载和独立安装指南固定为该版本；a4/a5 本地候选及历史发布包保留，不覆盖原目录。3.11.0 的非空来源会增加一次本机 `/panel/api/server/status` GET，错误即停止；修复与验证边界见 [适配说明](3x-ui-3.11.0-compatibility.md)。
+当前程序为 [`0.5.0a8` Alpha 预发布版](https://github.com/alieismy/vps-kit/releases/tag/v0.5.0a8)。本页的历史下载和独立安装步骤固定为 `0.5.0a6` Alpha。两者精确适配官方 `3.7.0`、`3.10.2`、`3.11.0`。3.11.0 的非空来源会增加一次本机 `/panel/api/server/status` GET，错误即停止，验证边界见[适配说明](3x-ui-3.11.0-compatibility.md)。
 
-当前源码另有 `0.5.0a7` 本地候选，尚未发布；下述三阶段与N天能力仅属于a7，不可用a6下载包执行。历史下载和独立安装示例仍指向原a6，不表示a7已经部署或验收。
+中文菜单、离线脱敏、三阶段流量入口和固定 N 天账期请使用 a8 程序包。a6 仅支持月历和固定 30 天账期。受管升级请先阅读[升级指南](schedule-advance.md)，保留原包和原工作目录。
 
 在仓库根目录使用 `python -B bin/vps-kit <工具> <动作>`，或在 Linux 中使用 `python3 -B`。查看具体参数：
 
@@ -11,12 +11,14 @@ python -B bin/vps-kit traffic
 python -B bin/vps-kit traffic --help
 python -B bin/vps-kit traffic validate-config --help
 python -B bin/vps-kit reality probe --help
+python -B bin/vps-kit reality redact --help
 ```
 
 以下是已实现接口及其副作用边界。`--local` 接口的 Linux/systemd/真实面板集成仍未验收；表格是接口契约说明，不能替代针对目标主机的部署授权。
 
 | 接口 | 当前能力 | 副作用边界 |
 |---|---|---|
+| `menu` | 中文终端单次选择 | 进入时不读取凭据、不连接网络。选定操作后沿用对应命令的权限和副作用 |
 | `traffic` | 列出当前动作 | 只输出 |
 | `traffic validate-config --config …` | 严格配置校验，输出脱敏摘要 | 读取指定文件，不证明现场一致或权限合规 |
 | `traffic inspect-state --config … --state …` | 按产生时配置核对一份原生账本 | 不读取线上计数，不修复，不重试 |
@@ -27,12 +29,12 @@ python -B bin/vps-kit reality probe --help
 | `traffic anchor --local-time … --timezone …` | 无歧义的整秒本地锚点转 UTC | 离线计算，无写入或网络；不授予首期执行资格 |
 | `traffic plan --local … --save …` | 新建或 revision+1 候选、脱敏差异与摘要 | 只读系统，显式保存候选；不暂停、不清零 |
 | `traffic advance-plan --local --task … --evidence … --attestations … --save …` | 同一月历日期内提前时刻，生成 revision+1。适用于 VMISS 月历，VMRack 接管使用固定 30 天周期 | 保存计划后独立记录并核对语义摘要。`prepare` 在暂停前复核目标仍在未来 900 秒以外，`apply` 保持暂停，面板配额沿用原值 |
-| `traffic export-config --local --task … --save …` | 导出当前活动配置，供 a5/a6→a7 整包升级使用 | 只写新的受保护候选；不输出配置原文或凭据、不修改受管状态；部署守卫仍核对凭据摘要 |
+| `traffic export-config --local --task … --save …` | 导出当前活动配置，供 a5/a6/a7 → a8 整包升级使用 | 只写新的受保护候选。部署守卫仍核对凭据摘要 |
 | `traffic prepare --local …` | 锁内复核、暂停目标 timer、备份、prepared | 本机维护记录与 timer；API 仅 GET |
 | `traffic apply --local …` | 改额后全量核对、提交修订和日历、安装 unit | 不改面板、不清零；是否恢复 timer 绑定已确认候选 |
-| `traffic preflight --local --out …` | a7交互或`--request`业务输入、只读发现、封装P2/P3计划 | 仅写新草稿/显式隐藏输入凭据，禁止受管路径；不暂停或改面板 |
-| `traffic apply --local --preflight-plan …` | a7按绑定摘要分派原生安装/配置维护 | 保留旧`--plan`语义；新旧参数互斥；不重放未知写入，不覆盖后续暂停 |
-| `traffic verify --local [--task …]` | a7只读聚合安装、面板、timer、授权与历史 | 不创建锁或日志；部分失败分维度报告；安装通过不代表厂商周期已验收 |
+| `traffic preflight --local --out …` | 交互或 `--request` 业务输入、只读发现、封装 P2/P3 计划 | 仅写新草稿及显式指定的凭据候选，禁止受管路径，不暂停或改面板 |
+| `traffic apply --local --preflight-plan …` | 按绑定摘要分派原生安装或配置维护 | 保留旧 `--plan` 语义，新旧参数互斥，不重放未知写入，不覆盖后续暂停 |
+| `traffic verify --local [--task …]` | 只读聚合安装、面板、timer、授权与历史 | 不创建锁或日志，部分失败分维度报告，安装通过不代表厂商周期已验收 |
 | `traffic cancel --local …` | 取消尚未安装的 prepared 候选 | 必须核对旧契约，保留暂停；不回滚计数 |
 | `traffic check / audit --local --task …` | 当前只读条件核查 / 持久历史结构审计 | 不持有写锁、不创建文件，check 仅 GET；audit 不调用 API |
 | `traffic pause / resume / remove --local --task …` | 原生 timer 生命周期 | 显式管理目标 timer，保留历史；不启动重置 service |
@@ -49,6 +51,8 @@ python -B bin/vps-kit reality probe --help
 | `traffic deployment-reconfirm --local --operation … --expect-sha256 … --package …` | 同一事务确认实际 cutover 导致的新首期 | 仅接受等待再确认阶段；安装后仍暂停，不重放 failed |
 | `reality probe --target … --sni …` | 对明确 Target/SNI 配对逐地址检查候选 TLS 基线 | DNS/TCP/TLS 网络探测；不发送 HTTP、不修改配置 |
 | `reality probe --from-scanner … [--port …]` | 读取固定格式 CSV 后复验有限候选，保留扫描 IP | 读取指定文件及 TCP/TLS 探测；不启动或下载扫描器 |
+| `reality discover / verify / recommend` | 发现、验证或合并推荐 | 按所选动作查询公开服务或连接候选。原始报告含本机地址 |
+| `reality redact --from-report … --output …` | 下载后离线导出分享副本 | 不联网，只创建一个新文件，拒绝覆盖 |
 
 `discover` 仍针对**显式配置中已绑定的入口与完整 Client 集合**。不挑选同名 Remark 的第一条，也不将线上发现结果写回配置。P2/P3 原计划接口继续接收显式配置；a7新增的交互入口为下面的 `preflight`，不是改变原discover的语义。
 
@@ -56,29 +60,63 @@ python -B bin/vps-kit reality probe --help
 
 选项必须使用完整名称；不接受 `--token`、`--loc` 等隐式缩写。`discover` 使用 `--token-file` 指定的受保护文件；P2 管理 GET 使用固定凭据文件，执行器使用 systemd LoadCredential。Token 不进入 argv、计划或账本。
 
-## 三阶段入口（a7 本地候选）
+## 交互菜单
+
+在 a8 源码或已核验的解压目录运行 `python3 -B bin/vps-kit menu`，Windows 可用 `python -B bin/vps-kit menu`。管理已有流量任务时应在目标机使用已登记的 `/usr/local/bin/vps-kit menu`。进入菜单无需 root，选项 3、4、5、7 复用原命令的 Linux/root 检查。不要将新文件拷入旧的活动发行目录。
+
+| 选项 | 输入与用途 | 如何判读 |
+|---|---|---|
+| 1 推荐与现用域名对比 | 在目标 VPS 输入公网 IPv4、城市及国家代码（如 `Los Angeles, US`），或留空城市改用经纬度。可选填现用 SNI 域名，该域名会参与公开 DNS 查询 | 多个同名城市须显式选择，保留地名来源和城市中心精度。选择 0 保留地点查询报告。现用域名即使未入选也展示已有测量，仅适用于本轮实际验证的配对 |
+| 2 离线导出 | 输入下载后的原报告路径和一个尚不存在的输出文件路径 | 见[离线导出分享副本](#离线导出分享副本)。无需访问 VPS 或面板 |
+| 3 流量状态总览 | 运行 `traffic verify --local`，使用受管凭据只读核对面板 | 查看任务 ID、修订、受管版本、面板配置版本、调度规则和六项检查。区分计时器唤醒、业务边界和授权边界。暂停状态可能通过只读核验 |
+| 4 重置历史 | 输入任务 ID，运行 `traffic audit --local --task …`，不请求面板 | 终端显示最近五期的已完成、已处置或未决状态及步骤统计。完整 vps-kit 账本摘要在 JSON 的 `periods`。旧来源记录另查接管证据 |
+| 5 配置任务 | 子菜单 1 首次安装预检，2 已受管任务变更预检，3 应用独立审阅的预检计划 | 每次只执行所选阶段。预检不会自动应用。先独立记录外层摘要，再核对应用提示中的摘要、任务、修订、调度及生效周期，明确确认后才允许变更 |
+| 6 环境检查 | 运行 `traffic status`，不读凭据、不请求 API | 成功读取时可返回退出码 0 且 `target_platform_match=false`。该操作不证明任务就绪 |
+| 7 管理调度 | 选择暂停或正常恢复，输入目标任务 ID，再逐字输入 `pause` 或 `resume` 确认 | 会写维护记录并操作计时器。恢复需读取面板，只授权未来调度。菜单不提供跳期、处置未决请求、删除任务或立即重置 |
+
+每次运行只执行一次选择。标准输入和标准错误须连接交互终端，缺失时返回 `MENU_REQUIRES_TTY` 和退出码 2。中文提示写入标准错误，标准输出只给一份 JSON，可重定向到新文件。首页或配置、调度子菜单选 0 正常退出，标准输出为空。各操作沿用对应 CLI 的报告和退出码。推荐返回 1 可能是部分完成或没有入选配对。按 Ctrl+C 返回 130。若操作中断或提示 `REVIEW_PERSISTED_STATE`，先检查文件、部署审计、计时器及维护记录，勿直接重试。
+
+## 离线导出分享副本
+
+等原报告写完再下载。在本地 a8 目录运行以下命令。请为每次导出选择新文件名，不要使用 `>` 指向输入或输出文件。
+
+```powershell
+python -B bin/vps-kit reality redact --from-report private.json --output share.json
+```
+
+输入为不超过 16 MiB 的 UTF-8 JSON，可带 BOM。支持发现报告 `vps-kit.reality-candidates/v1` 和 `v2`（含历史分批文件）、验证报告 `vps-kit.reality-verification/v1`，以及同时具备发现、验证和排序结果的 `vps-kit.reality-recommendation/v2`。保留部分完成和带上述证据的取消状态。只有地点选项的报告、探针报告、未知格式、损坏文件和已导出的副本不适用。
+
+退出码 0 且 `REPORT_REDACTED` 时，核对返回的 `sha256`。新文件标为 `vps-kit.reality-share/v1` 和 `SHARE_ONLY`，只能用于分析。工具遮盖本机 IPv4 的重复值，包括自身目标排除、DNS 地址和排序记录，移除本机定位、定位查询 URL、机构距离及本机前缀，保留本机自治系统号（ASN）、候选地址与域名、采样、失败原因和排序。**仍可通过机构、ASN、时间、现用域名等关联到主机。** 这项处理只面向工具的已知字段。发送前逐项检查，不要把自定义敏感字段、凭据或未处理原件混入分享目录。
+
+已有文件、地址冲突、无法安全处理的残留地址及格式错误返回 2，不覆盖原件。`REPORT_OUTPUT_NOT_CONFIRMED` 表示写入或同步中断，目标可能已存在且不完整，不要直接分享。文件 I/O 错误可能返回 3。缺少 TLS 模块不影响离线导出。
+
+<a id="三阶段入口a7-本地候选"></a>
+
+## 三阶段入口
 
 适用于Linux/root、本机回环面板、单个VLESS入站及其完整1—16个客户端。先通过面板和厂商控制台核对额度单位、重置时区和真实边界；工具默认按厂商双向预算除以2，不读取厂商账户。面板限额必须已对齐，较低值需明确保留；三阶段不自动改额或清零。已有任务需要手工改面板时，仍先走原P2 `plan → prepare → 人工对齐 → apply`，不要在活动timer下直接改额。
 
-新主机使用与运行源码匹配的本地a7包；已有a6任务须先通过原P3单独升级，再使用新增入口，不能把程序升级与业务变更混成一次apply。下面仅为后续获准目标环境的用法，**本轮开发没有执行这些本机管理命令**。所有尖括号值需替换；草稿目录和祖先须root所有、不可被其他用户写入，目录建议0700、请求与凭据文件0600，输出文件不得预先存在。
+新主机使用与运行源码匹配的 a8 包。已有 a5/a6/a7 任务若要使用 a8，先按[升级指南](schedule-advance.md)独立完成整包升级并核验，再用受管入口变更业务。下列命令只用于另行获准的目标环境。所有尖括号值需替换，草稿目录和祖先须 root 所有、不可被其他用户写入，目录建议 0700，请求与凭据文件 0600，输出文件不得预先存在。
 
 ```bash
 # 新主机交互预检；Token只从TTY隐藏读取，两个输出均在正式管理区之外。
 python3 -B bin/vps-kit traffic preflight --local \
-  --package '<本地a7包绝对路径>' --package-sha256 '<包SHA256>' \
-  --credential-out /root/vps-kit-setup-a7/token.candidate \
-  --out /root/vps-kit-setup-a7/preflight.json --display-timezone Asia/Singapore
+  --package '<本地a8包绝对路径>' --package-sha256 '<包SHA256>' \
+  --credential-out /root/vps-kit-setup-a8/token.candidate \
+  --out /root/vps-kit-setup-a8/preflight.json --display-timezone Asia/Singapore
 
 # apply使用上一阶段保存的原计划；批处理必须填写该计划的外层SHA256。
 python3 -B bin/vps-kit traffic apply --local \
-  --preflight-plan /root/vps-kit-setup-a7/preflight.json \
+  --preflight-plan /root/vps-kit-setup-a8/preflight.json \
   --expect-preflight-sha256 '<PREFLIGHT_READY返回的sha256>'
 python3 -B bin/vps-kit traffic verify --local --display-timezone Asia/Singapore
 ```
 
-已有任务preflight不传package或credential参数，凭据、对象和未修改字段从现役配置继承。仅修改展示时区不创建revision；无业务差异返回 `PREFLIGHT_NO_CHANGE`，暂停任务如需启用则转原 `resume`。新建默认paused，选择enabled只授权未来自然账期，不在安装时重置。重复apply先检查失败/未决，原安装complete但resume未确认时不会返回 `ALREADY_APPLIED`。
+`PREFLIGHT_READY` 给出任务和修订、`next_period_id` 与 `effective_boundary_utc`。以计划实际生效边界为准。同一任务已经运行过时，`calendar.first_allowed_utc` 可能仍指向历史首期。应用确认前核对实际生效周期和独立记录的摘要。
 
-批处理用 `--request /root/vps-kit-setup-a7/request.json` 替代业务询问，新装用 `--token-file` 替代隐藏输入（不得与 `--credential-out` 同传）。以下为**合成字段示例**，ID、额度、时区、首次边界及各项声明必须按实际现场填写；不应直接据此授权真实对象：
+已有任务预检不传包或凭据参数，凭据、对象和未修改字段从现役配置继承。仅修改展示时区不创建revision；无业务差异返回 `PREFLIGHT_NO_CHANGE`，暂停任务如需启用则转原 `resume`。新建默认paused，选择enabled只授权未来自然账期，不在安装时重置。重复apply先检查失败/未决，原安装complete但resume未确认时不会返回 `ALREADY_APPLIED`。
+
+批处理用 `--request /root/vps-kit-setup-a8/request.json` 替代业务询问，新装用 `--token-file` 替代隐藏输入（不得与 `--credential-out` 同传）。以下为**合成字段示例**，ID、额度、时区、首次边界及各项声明必须按实际现场填写；不应直接据此授权真实对象：
 
 ```json
 {
@@ -102,7 +140,7 @@ python3 -B bin/vps-kit traffic verify --local --display-timezone Asia/Singapore
 
 输出中的 `get_calls` 区分候选发现、旧契约、严格复核和原生计划读取；无变化和失败结果同样报告已尝试的调用，失败请求也计入，错误结果的 `read_calls` 为其合计。批处理额度不匹配时，`quota_alignment` 给出实际/建议bytes和后续入口；已有任务须经P2暂停备份后对齐，不能在活动timer下直接改额。计数只按apply当前读数核对，不保存跨预检快照、不承诺检测两阶段之间的外部清零。凭据候选一旦成功写入，后续失败会保留并报告用途，修正问题后显式用 `--token-file` 复用，不覆盖或自动删除；若保存本身失败，`credential_candidate_save=NOT_CONFIRMED` 表示可能存在未完整写入或未确认持久化的候选，先检查原目标，不能直接复用或认为未创建。
 
-`verify` 的 `VERIFY_PASS` 只证明本机只读条件；`NOT_OBSERVED` 表示尚未观察到自然账期执行，`RECORDED_COMPLETE` 仅表示历史记录有效，`current_cycle_alignment` 始终为 `UNVERIFIED`。读取不完整或存在读竞争时，不保留授权成功状态；未知证据显示 `NOT_ASSESSED`，不冒充已知失败，历史授权日期仍可保留。漏期与未决优先于paused，不自动补跑。`recovery_policy_notice` 提醒：quota-recovery仅是授权，不能证明停用原因；长期人工停用须先暂停任务或将客户端设为hold。新模式退出码：0成功，1验证不通过/不完整，2输入或现场契约阻断，3其他本地环境/I/O失败，130用户中断。旧动作的返回和退出码保持原义。
+`verify` 复用一次读取的控制记录，在 `schedule` 中展示规则，并报告部署记录的 `active_release_version`、配置中的 `panel_version`、`maintenance_stage`、`next_period_id`、`last_completed_period` 和 `unresolved_periods`。`null` 表示没有该值或无法取得，结合 `checks` 判读。`VERIFY_PASS` 只证明本机只读条件；`NOT_OBSERVED` 表示尚未观察到自然账期执行，`RECORDED_COMPLETE` 仅表示历史记录有效，`current_cycle_alignment` 始终为 `UNVERIFIED`。读取不完整或存在读竞争时，不保留授权成功状态；未知证据显示 `NOT_ASSESSED`，不冒充已知失败，历史授权日期仍可保留。漏期与未决优先于paused，不自动补跑。`recovery_policy_notice` 提醒：quota-recovery仅是授权，不能证明停用原因；长期人工停用须先暂停任务或将客户端设为hold。新模式退出码：0成功，1验证不通过/不完整，2输入或现场契约阻断，3其他本地环境/I/O失败，130用户中断。旧动作的返回和退出码保持原义。
 
 ## REALITY 候选探针
 
@@ -577,7 +615,7 @@ Cloudflare/Via 响应头只是线索，不单独证明 CDN 架构；没有这些
 
 ### 数据契约与验证入口
 
-发现报告 schema 为 `vps-kit.reality-candidates/v1`，验证报告为 `vps-kit.reality-verification/v1`；保存 stdout 即可在主机间传递。原 `reality probe` 的 schema 和行为保持不变。新代码随既有 Python 文件打包规则进入本地离线包，未修改程序版本、发行标签或线上附件。
+发现报告 schema 为 `vps-kit.reality-candidates/v1`，验证报告为 `vps-kit.reality-verification/v1`；保存 stdout 即可在主机间传递。原 `reality probe` 的 schema 和行为保持不变。a8 的离线导出入口见[分享副本说明](#离线导出分享副本)，历史发行附件保持原样。
 
 离线回归：`python -B tests/run.py test_reality_discovery.py`；真实本机 TLS/HEAD 回环：`python -B tests/reality_loopback.py`。测试不代替从用户 VPS 的验收。实现依据：[RIPEstat](https://stat.ripe.net/docs/data-api/api-endpoints/network-info)、[ROR API](https://ror.readme.io/docs/rest-api)、[ROR 数据结构](https://ror.readme.io/docs/ror-data-structure)、[Debian 镜像目录](https://www.debian.org/mirror/list)、[Xray REALITY](https://xtls.github.io/config/transports/reality.html)。
 

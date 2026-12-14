@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from p2_support import ATTESTATIONS
 from p3_support import TOKEN_A, harness, package
+from vps_kit import __version__
 from vps_kit.traffic.contracts import ContractError
 from vps_kit.traffic.deploy_files import TOKEN
 from vps_kit.traffic.execution import execute
@@ -38,6 +39,13 @@ class SetupVerifyTests(unittest.TestCase):
         self.assertEqual(report['result'], 'VERIFY_PASS')
         self.assertEqual(report['execution_evidence'], 'NOT_OBSERVED')
         self.assertEqual(report['current_cycle_alignment'], 'UNVERIFIED')
+        self.assertEqual(report['active_release_version'], __version__)
+        self.assertEqual(report['panel_version'], self.cfg.data['panel']['version'])
+        self.assertEqual(report['schedule'], {'kind': 'monthly-calendar', **self.cfg.data['schedule']})
+        self.assertEqual((report['maintenance_stage'], report['next_period_id']), ('complete', 1))
+        self.assertEqual((report['last_completed_period'], report['unresolved_periods']), (None, []))
+        self.assertNotIn(self.cfg.data['panel']['url'], str(report))
+        self.assertNotIn(TOKEN_A, str(report))
         self.assertEqual(report['recovery_policy_notice'],
                          {'disabled_cause': 'NOT_PROVEN', 'manual_disable': 'USE_HOLD_OR_PAUSE'})
         self.assertEqual(self.journal.load().head, head)
@@ -68,6 +76,7 @@ class SetupVerifyTests(unittest.TestCase):
         report = self.verify()
         self.assertEqual(report['authorization_state'], 'UNRESOLVED')
         self.assertEqual(report['execution_evidence'], 'UNRESOLVED')
+        self.assertEqual(report['unresolved_periods'], [1])
         self.assertEqual(report['recovery_action'], 'RESOLVE_UNCERTAIN')
         self.assertEqual(self.backend.panel.writes, writes)
         self.assertEqual(self.journal.load().head, head)
@@ -85,6 +94,7 @@ class SetupVerifyTests(unittest.TestCase):
         report = self.verify()
         self.assertEqual(report['result'], 'VERIFY_PASS')
         self.assertEqual(report['execution_evidence'], 'RECORDED_COMPLETE')
+        self.assertEqual((report['last_completed_period'], report['next_period_id']), (1, 2))
         self.assertEqual(report['last_completed_boundary_utc'], self.cfg.data['schedule']['first_boundary_utc'])
         self.assertEqual(self.backend.panel.writes, writes)
 
@@ -209,6 +219,7 @@ class SetupVerifyTests(unittest.TestCase):
             report = self.verify()
         self.assertEqual(report['result'], 'VERIFY_FAIL')
         self.assertEqual(report['checks']['deployment']['code'], 'DEPLOY_INCOMPLETE')
+        self.assertIsNone(report['active_release_version'])
         self.assertEqual(report['checks']['panel']['status'], 'PASS')
         self.assertEqual(report['authorization_state'], 'BLOCKED')
         self.assertFalse(self.backend.panel.writes)
@@ -232,6 +243,8 @@ class SetupVerifyTests(unittest.TestCase):
         self.assertEqual(report['checks']['deployment']['status'], 'NOT_ASSESSED')
         self.assertEqual(report['deployment_stage'], 'complete')
         self.assertEqual(report['execution_evidence'], 'INVALID_HISTORY')
+        self.assertIsNone(report['unresolved_periods'])
+        self.assertIsNone(report['schedule'])
 
     def test_clock_read_failure_retains_other_readable_dimensions(self):
         with patch.object(self.clock, 'sample', side_effect=ContractError('SYNTHETIC_CLOCK_UNAVAILABLE')) as sampled:

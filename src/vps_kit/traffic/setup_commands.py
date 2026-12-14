@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .calendar import anchor_from_local, next_boundary, preview, rule, stamp
 from .config import panel_url
-from .contracts import ContractError, canonical, json_load, read_file, require, utc
+from .contracts import ContractError, canonical, integer, json_load, read_file, require, utc
 from .control import Control
 from .deploy_commands import package_bytes
 from .deploy_native import context
@@ -252,6 +252,15 @@ def preflight(args, deployment, effects=None):
     return report
 
 
+def planned_authorization(plan):
+    # 规则未变时配置中的首次允许边界可能早已过去。显示计划实际绑定的下一周期。
+    native = plan['native_plan']
+    boundary = native['next_boundary_utc'] if plan['workflow'] == 'install' else native['effective_boundary_utc']
+    return {'task_id': native['config']['task_id'], 'revision': native['config']['revision'],
+            'next_period_id': integer(native['next_period_id'], 'PLAN_PERIOD', 1),
+            'effective_boundary_utc': stamp(utc(boundary, 'PLAN_BOUNDARY'))}
+
+
 def _preflight(args, deployment, effects, readers):
     zone = display_zone(args.display_timezone)
     out = output_path(args.out)
@@ -380,9 +389,10 @@ def _preflight(args, deployment, effects, readers):
                               {key: request[key] for key in ('boundary_confirmed', 'quota_selection')} |
                               {'unit_confirmed': request['provider']['unit_confirmed']},
                               package_ref=package_ref, credential_ref=credential_ref, created_at=stamp(now.replace(microsecond=0)))
+    authorization = planned_authorization(plan)
     save_plan(out, plan)
     return {'result': 'PREFLIGHT_READY', 'sha256': plan['sha256'], 'workflow': plan['workflow'],
-            'activation': request['activation'], 'calendar': calendar, **quota,
+            'activation': request['activation'], 'calendar': calendar, **quota, **authorization,
             'post_requests': 0, 'managed_file_writes': 0,
             'credential_candidate_retained': credential_out is not None}
 
@@ -419,7 +429,10 @@ def run(args):
         require(args.expect_preflight_sha256 == plan['sha256'], 'PLAN_CONFIRMATION_MISMATCH')
     else:
         require(sys.stdin.isatty(), 'PREFLIGHT_EXPECTED_SHA256_REQUIRED')
-        print(f"计划摘要 {plan['sha256']}；操作 {plan['workflow']}；激活 {plan['native_plan']['activation']}；零面板POST。", file=sys.stderr)
+        target = planned_authorization(plan)
+        print(f"计划摘要 {plan['sha256']}  操作 {plan['workflow']}  激活 {plan['native_plan']['activation']}  零面板 POST。\n"
+              f"任务 {target['task_id']}  修订 {target['revision']}  计划周期 {target['next_period_id']}  "
+              f"生效边界 {target['effective_boundary_utc']}", file=sys.stderr)
         require(yes('确认应用这份计划'), 'PLAN_CONFIRMATION_REQUIRED')
     cfg = parse_config(canonical(plan['native_plan']['config']))
     identity = planner_identity()

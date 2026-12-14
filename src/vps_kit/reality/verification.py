@@ -7,8 +7,7 @@ import statistics
 import time
 import urllib.parse
 
-from . import probe
-from .discovery import SCHEMA, BROAD_SCHEMA
+from . import DISCOVERY_SCHEMA as SCHEMA, BROAD_SCHEMA, VERIFICATION_SCHEMA, probe
 from .inputs import Candidate, ProbeError, dns_name
 from .sources import MAX_RESPONSE, public_ipv4
 
@@ -128,7 +127,7 @@ def verify(sources, vps_ip, rows, *, timeout=5, samples=3, limit=20):
     http_context = probe.create_context()
     http_context.set_alpn_protocols(['http/1.1'])
     groups = EXTENDED_GROUPS if any(set(r['groups']) - GROUPS for r in rows) else GROUPS
-    report = {'schema': 'vps-kit.reality-verification/v1', 'result': 'VERIFICATION_COMPLETE',
+    report = {'schema': VERIFICATION_SCHEMA, 'result': 'VERIFICATION_COMPLETE',
               'started_at': probe.timestamp(), 'vps_ipv4': vps_ip, 'environment': probe.environment(),
               'vantage': 'EXECUTING_HOST_NOT_ATTESTED_AS_VPS', 'script_writes': 0,
               'reality': 'NOT_TESTED', 'results': [], 'groups': {g: [] for g in sorted(groups)},

@@ -1,6 +1,6 @@
 # 文档索引
 
-当前版本为 `0.5.0a6`，Alpha 预发布；发布 a4/a5 的 3.11.0 本机来源 GUID 校验和首次安装空匹配修复。a4/a5 保留为未发布的本地候选，历史发布包保持原样。从 [项目首页](../README.md)了解用途、下载和快速体验，从 [CLI 参考](cli.md)核对流量工具及 REALITY 候选探针的动作和副作用，从 [变更记录](../CHANGELOG.md)了解版本范围。探针输入、基线与未验证项集中见 [REALITY 候选探针](cli.md#reality-候选探针)。
+当前下载为 [`0.5.0a8` Alpha 预发布版](https://github.com/alieismy/vps-kit/releases/tag/v0.5.0a8)。核对发布页摘要并解压后，可从[中文交互菜单](cli.md#交互菜单)开始。受管主机请先阅读[升级指南](schedule-advance.md)。历史包及其安装说明仍按原版本使用，详见[变更记录](../CHANGELOG.md)。
 
 历史文档保留其形成时的版本、批准范围和验证层级。文中的“当前”“本轮”通常指该记录的时间点，不能自动升级为本版本状态。较早计划不因源码已存在而变成真实运行验收记录。
 
@@ -10,11 +10,13 @@
 |---|---|
 | [3X-UI 3.11.0 适配说明](3x-ui-3.11.0-compatibility.md) | 本次上游核对、兼容边界与新增运行验收待办 |
 | [CLI 参考](cli.md) | 所有已实现动作、参数入口及副作用 |
+| [三阶段入口](cli.md#三阶段入口) | 在预检、独立应用和只读核验之间核对计划、授权周期与执行证据 |
+| [离线导出分享副本](cli.md#离线导出分享副本) | 在本地处理下载后的 REALITY 报告，保留原件，检查分享范围 |
 | [REALITY Target 策略与跨 VPS 推荐](reality-target-strategy.md) | 官方同 ASN 建议、跨机构发现、IP＋物理位置的一步实测排序、预算与验收边界 |
 | [VMRack Los Angeles REALITY 推荐测试](reality-vmrack-los-angeles.md) | 使用已交付的 recommend v2 固定包，上传校验、独立测试、断线接续及 recommendation.json 下载 |
 | [DMIT Los Angeles REALITY 候选操作手册](reality-dmit-los-angeles.md) | 上传固定提交源码包到独立目录、核对 SHA256、发现候选、分批验证、查看与下载报告；第 12 节记录 2026-12-03 VPS 实测、UCLA 补测、主备建议及待验证项；保持现役配置不变 |
-| [a7 受控月账期提前](schedule-advance.md) | VMISS Basic（a6）与 Core（a5）的候选包核验、月历时刻提前、计划摘要确认及恢复 |
-| [VPS 安装与七地区人工复验](cli.md#vps-安装与七地区人工复验) | `v0.5.0a3` 独立安装、升级、候选 Target/SNI、TLS/HTTP/REALITY 分步复验；美国出口历史测量与当地待验证状态分开记录 |
+| [a8 受管升级与受控月账期提前](schedule-advance.md) | 从 a5/a6/a7 使用原配置升级、确认计划摘要、恢复与另行调整账期，附 VMISS 历史记录 |
+| [VPS 安装与七地区人工复验](cli.md#vps-安装与七地区人工复验) | `v0.5.0a6` 独立安装、升级、候选 Target/SNI、TLS/HTTP/REALITY 分步复验及历史测量 |
 | [开发与贡献](../CONTRIBUTING.md) | 环境、离线回归、curl 回环与贡献边界 |
 | [安全报告](../SECURITY.md) | 漏洞报告及最小材料要求 |
 | [fixture 说明](../tests/traffic/fixtures/README.md) | 合成 JSON、脱敏旧脚本和固定摘要 |
