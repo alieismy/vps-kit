@@ -12,6 +12,7 @@ import uuid
 
 from p3_support import harness, package, TOKEN_A
 from test_setup_inputs import request_for
+from test_traffic_menu import menu
 from vps_kit.cli import main, parser
 from vps_kit.traffic.contracts import ContractError, canonical, require
 from vps_kit.traffic.control import Control
@@ -87,7 +88,8 @@ class SetupCliTests(unittest.TestCase):
         self.assertTrue(report['credential_candidate_retained'])
         self.assertEqual(report['code'], 'API_EMBEDDED_ENABLE')
 
-    def modeled_preflight(self, deployment, cfg, backend, request, existing=False, via_cli=False, credential_out=False):
+    def modeled_preflight(self, deployment, cfg, backend, request, existing=False, via_cli=False, credential_out=False,
+                          menu_answers=None):
         """Windows仅替换路径权限/主机/传输；候选、原生计划及外层摘要均用实际代码。"""
         captured = []
         argv = ['traffic', 'preflight', '--local', '--out', '/root/plan.json',
@@ -118,15 +120,104 @@ class SetupCliTests(unittest.TestCase):
             stack.enter_context(patch('vps_kit.traffic.setup_inputs.uuid.uuid4', side_effect=identifier))
             cls = stack.enter_context(patch.object(setup, 'LocalPanelReader', side_effect=lambda *a, **k: CountReader(backend.panel)))
             cls.for_discovery.side_effect = lambda *a, **k: CountReader(backend.panel)
-            if via_cli:
+            if via_cli or menu_answers is not None:
                 stack.enter_context(patch.object(setup, 'linux_root'))
                 stack.enter_context(patch.object(setup, 'native_journal', return_value=deployment.journal))
                 stack.enter_context(patch.object(setup, 'context', return_value=deployment))
-                report = self.cli(argv)
+                report = self.cli(argv) if menu_answers is None else menu(*menu_answers)
             else:
                 report = setup.preflight(args, deployment)
         backend.reader = original_backend_reader
         return report, captured
+
+    def test_menu_install_confirm_verify_history_pause_and_resume_in_model(self):
+        from vps_kit.traffic import commands
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            cfg, _, clock, journal, backend, deployment = harness(Path(tmp))
+            task = cfg.data['task_id']
+            answers = ('5', '1', '/root/plan', '/root/package.zip', sha(self.raw), '2', '/root/token',
+                       cfg.data['panel']['url'], '', '7', '500', 'GiB', '0', 'yes', 'stop', 'stop',
+                       'quota-recovery', 'monthly-calendar', 'America/Toronto', '22', '15:44:25',
+                       cfg.data['schedule']['first_boundary_utc'], 'yes', '', 'yes', 'yes', 'yes')
+            (code, report, text), plans = self.modeled_preflight(deployment, cfg, backend, None, menu_answers=answers)
+            self.assertEqual((code, report['result']), (0, 'PREFLIGHT_READY'))
+            self.assertEqual((len(plans), report['activation']), (1, 'paused'))
+            self.assertEqual((report['next_period_id'], report['effective_boundary_utc']),
+                             (1, cfg.data['schedule']['first_boundary_utc']))
+            self.assertIn(plans[0]['sha256'], text)
+            self.assertNotIn(TOKEN_A, text + str(report))
+            self.assertFalse(journal.load().events or backend.new_system.calls or backend.panel.writes)
+
+            manager = Maintenance(journal, backend.new_system, lambda _: backend.panel, clock)
+            for name, value in (('linux_root', None), ('native_journal', journal), ('context', deployment),
+                                ('planner_identity', self.manifest['program_sha256']), ('live_guard', {}),
+                                ('read_file', canonical(plans[0]).encode()), ('verify_runtime', (deployment, manager))):
+                stack.enter_context(patch.object(setup, name, return_value=value))
+            create = stack.enter_context(patch.object(setup, 'bootstrap'))
+            raw = stack.enter_context(patch.object(setup, 'package_bytes', return_value=self.raw))
+            secret = stack.enter_context(patch.object(setup, 'token_file', return_value=TOKEN_A))
+            apply = ('5', '3', '/root/plan')
+            code, declined, text = menu(*apply, '')
+            self.assertEqual((code, declined['code']), (2, 'PLAN_CONFIRMATION_REQUIRED'))
+            self.assertIn(plans[0]['sha256'], text)
+            self.assertIn(cfg.data['schedule']['first_boundary_utc'], text)
+            self.assertIn(task, text)
+            create.assert_not_called()
+            raw.assert_not_called()
+            secret.assert_not_called()
+            self.assertFalse(journal.load().events or backend.new_system.calls)
+            code, applied, _ = menu(*apply, 'yes')
+            self.assertEqual((code, applied['result'], backend.new_system.timer), (0, 'APPLIED_PAUSED', 'paused'))
+            head = journal.load().head
+            self.assertEqual(menu(*apply, 'yes')[1]['result'], 'ALREADY_APPLIED')
+            create.assert_called_once()
+            raw.assert_called_once()
+            secret.assert_called_once()
+            code, verified, text = menu('3')
+            self.assertEqual((code, verified['result'], verified['authorization_state']), (0, 'VERIFY_PASS', 'PAUSED'))
+            for label in (task, 'America/Toronto', 'NOT_OBSERVED', 'UNVERIFIED', '仍暂停'):
+                self.assertIn(label, text)
+            self.assertNotIn(TOKEN_A, text + str(verified))
+            self.assertEqual(journal.load().head, head)
+
+            for name, value in (('linux_root', None), ('native_journal', journal), ('NativeSystem', backend.new_system),
+                                ('NativeClock', clock), ('live_guard', {}), ('binding_guard', {}), ('token_file', TOKEN_A),
+                                ('LocalPanelReader', backend.panel), ('ensure_runtime_directory', None)):
+                stack.enter_context(patch.object(commands, name, return_value=value))
+            stack.enter_context(patch('vps_kit.traffic.deploy_native.context', return_value=deployment))
+            reads = len(backend.panel.reads)
+            code, history, text = menu('4', task)
+            self.assertEqual((code, history['periods'], len(backend.panel.reads)), (0, [], reads))
+            self.assertEqual(journal.load().head, head)
+            self.assertIn('账本共 0 期', text)
+            self.assertEqual(menu('7', '2', task, 'resume')[1]['result'], 'RESUME_COMPLETE')
+            self.assertEqual(backend.new_system.timer, 'waiting')
+            self.assertEqual(menu('7', '1', task, 'pause')[1]['result'], 'PAUSE_COMPLETE')
+            self.assertEqual(backend.new_system.timer, 'paused')
+            head = journal.load().head
+            clock.set('2027-01-23T12:00:00Z')
+            code, blocked, _ = menu('7', '2', task, 'resume')
+            self.assertEqual((code, blocked['code']), (2, 'MISSED_REQUIRES_EXPLICIT_SKIP'))
+            self.assertEqual((journal.load().head, backend.new_system.timer, backend.panel.writes), (head, 'paused', []))
+
+    def test_change_preview_uses_the_next_authorization_after_completed_period(self):
+        from p2_support import ATTESTATIONS
+        from vps_kit.traffic.execution import execute
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg, _, clock, journal, backend, deployment = harness(Path(tmp))
+            plan = deployment.plan('install', cfg, self.raw, sha(self.raw), TOKEN_A, 'enabled', ATTESTATIONS)
+            deployment.apply(plan, self.raw, TOKEN_A)
+            clock.set(cfg.data['schedule']['first_boundary_utc'])
+            execute(journal, lambda _: backend.panel, backend.new_system, clock)
+            clock.set('2027-01-23T12:00:00Z')
+            head, posts = journal.load().head, list(backend.panel.writes)
+            request = request_for(cfg)
+            request['client_policies'][0]['policy'] = 'quota-recovery'
+            report, plans = self.modeled_preflight(deployment, cfg, backend, request, existing=True)
+            self.assertEqual(report['calendar']['first_allowed_utc'], '2027-01-22T20:44:25Z')
+            self.assertEqual((report['next_period_id'], report['effective_boundary_utc']), (2, '2027-02-22T20:44:25Z'))
+            self.assertEqual(report['effective_boundary_utc'], plans[0]['native_plan']['effective_boundary_utc'])
+            self.assertEqual((journal.load().head, backend.panel.writes), (head, posts))
 
     def test_preflight_install_apply_nochange_and_explicit_resume_hint(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -188,6 +188,9 @@ class VMRackDeploymentTests(unittest.TestCase):
         journal, backend, deployment, manager = self.managed_m2()
         clock = backend.clock
         control = Control(journal.load())
+        # 同一新版本可升级正常接管任务，不能借升级绕过遗留周期漂移。
+        candidate = package(self.root, '0.3.1a1')
+        deployment.plan('upgrade', control.config, candidate, sha(candidate), None, 'paused', ATTESTATIONS)
         early_boundary = '2026-11-08T16:00:00Z'
         # 生成旧程序已可能写入的链，覆盖固定周期转月历、再提前到隔离下界以前的原始反例。
         with patch.object(Control, 'validate_vmrack_schedule'):
@@ -221,6 +224,13 @@ class VMRackDeploymentTests(unittest.TestCase):
 
         clock.set('2026-11-10T12:00:00Z')
         drifted = Control(before)
+        deploy_head = deployment.log.read()[0].head
+        calls, timer = list(backend.new_system.calls), backend.new_system.timer
+        with self.assertRaisesRegex(ContractError, 'VMRACK_FIXED_30_DAY_REQUIRED'):
+            deployment.plan('upgrade', drifted.config, candidate, sha(candidate), None, 'paused', ATTESTATIONS)
+        self.assertEqual((journal.load(), deployment.log.read()[0].head), (before, deploy_head))
+        self.assertEqual((backend.new_system.calls, backend.new_system.timer, backend.panel.writes),
+                         (calls, timer, posts))
         restored = drifted.config.data
         restored['revision'] += 1
         restored['schedule'] = control.config.data['schedule']

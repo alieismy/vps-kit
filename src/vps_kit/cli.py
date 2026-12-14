@@ -27,6 +27,7 @@ def parser():
     p = Parser(prog="vps-kit", description="VPS 工具集：流量管理与 REALITY 候选 TLS 基线探测；真实部署需另行验收。")
     p.add_argument("--version", action="version", version=__version__)
     tools = p.add_subparsers(dest="tool")
+    tools.add_parser("menu", help="中文终端菜单：流量管理与 REALITY 推荐、报告脱敏")
     traffic = tools.add_parser("traffic", help="流量任务接口")
     actions = traffic.add_subparsers(dest="action")
     check = actions.add_parser("validate-config", help="离线严格校验配置")
@@ -52,10 +53,14 @@ def parser():
 def main(argv=None):
     reader = None
     try:
-        args = parser().parse_args(argv)
+        cli_parser = parser()
+        args = cli_parser.parse_args(argv)
+        if args.tool == 'menu':
+            from . import menu
+            return menu.run(cli_parser)
         if args.tool == 'reality':
             if not args.action:
-                print(json.dumps({'version': __version__, 'tool': 'reality', 'actions': ['probe', 'discover', 'verify', 'recommend'],
+                print(json.dumps({'version': __version__, 'tool': 'reality', 'actions': ['probe', 'discover', 'verify', 'recommend', 'redact'],
                                   'network': 'EXPLICIT_ACTION_ONLY', 'script_writes': 0}))
                 return 0
             report, code = reality_commands.run(args)

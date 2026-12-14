@@ -15,6 +15,7 @@ from zipfile import ZipFile
 from zoneinfo import ZoneInfo
 
 from support import ROOT
+from vps_kit import __version__
 from vps_kit.traffic.package import build
 
 
@@ -26,7 +27,7 @@ class AdvanceGuideTests(unittest.TestCase):
         self.work = root / 'work'
         self.work.mkdir()
         self.install = root / 'installed'
-        self.release = self.install / 'releases' / '0.5.0a7'
+        self.release = self.install / 'releases' / __version__
         self.executed = root / 'executed.json'
         guide = (ROOT / 'doc/schedule-advance.md').read_text(encoding='utf-8')
         code = guide.split("<<'PY_GUIDE'\n", 1)[1].split('\nPY_GUIDE\n', 1)[0]
@@ -44,7 +45,7 @@ class AdvanceGuideTests(unittest.TestCase):
         # 用记录 argv 的入口观察守卫是否运行了代码，无需 Linux 权限或面板。
         entry = ('import json, sys\nfrom pathlib import Path\n'
                  f'Path({str(self.executed)!r}).write_text(json.dumps([{label!r}, *sys.argv[1:]]))\n')
-        manifest = {'version': '0.5.0a7', 'contracts': ['schedule-advance/v1'],
+        manifest = {'version': __version__, 'contracts': ['schedule-advance/v1'],
                     'files': {'bin/vps-kit': {}}}
         buffer = io.BytesIO()
         with ZipFile(buffer, 'w') as archive:
@@ -62,7 +63,7 @@ class AdvanceGuideTests(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(source.read_bytes())
         # Windows CI 未必授予创建符号链接的权限。只替换指针读回，发行树仍走真实校验。
-        self.current_target = 'releases/0.5.0a7'
+        self.current_target = 'releases/' + __version__
         active_os = SimpleNamespace(readlink=lambda _: self.current_target,
                                     open=os.open, fdopen=os.fdopen, O_WRONLY=os.O_WRONLY,
                                     O_CREAT=os.O_CREAT, O_EXCL=os.O_EXCL)
@@ -77,7 +78,9 @@ class AdvanceGuideTests(unittest.TestCase):
         package = self.work / 'candidate.zip'
         result = build(ROOT, package)
         (self.work / 'package.sha256').write_text(result['sha256'])
-        self.assertEqual(self.run_doc('extract'), 0)
+        with patch('sys.stdout', new_callable=io.StringIO) as out:
+            self.assertEqual(self.run_doc('extract'), 0)
+        self.assertEqual(out.getvalue().strip(), 'CANDIDATE_ENTRY_READY ' + __version__)
         self.assertEqual(self.run_doc('kit', '--version'), 0)
 
     def test_wrong_archive_and_reused_mixed_tree_never_execute(self):
@@ -130,10 +133,11 @@ class AdvanceGuideTests(unittest.TestCase):
         digest = 'a' * 64
         self.plan('advance', digest)
         self.run_doc('approve', 'advance', digest)
-        self.current_target = 'releases/0.5.0a6'
-        with self.assertRaisesRegex(SystemExit, '活动版本不符'):
-            self.run_doc('prepare')
-        self.current_target = 'releases/0.5.0a7'
+        for previous in ('0.5.0a6', '0.5.0a7'):
+            self.current_target = 'releases/' + previous
+            with self.subTest(previous=previous), self.assertRaisesRegex(SystemExit, '活动版本不符'):
+                self.run_doc('prepare')
+        self.current_target = 'releases/' + __version__
         (self.release / 'bin/vps-kit').write_text('raise AssertionError("must not start")')
         with self.assertRaisesRegex(SystemExit, '解包文件与 ZIP 不符'):
             self.run_doc('prepare')

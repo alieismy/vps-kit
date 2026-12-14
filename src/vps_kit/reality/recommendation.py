@@ -2,13 +2,12 @@
 import ipaddress
 import re
 
-from . import discovery, verification
+from . import RECOMMENDATION_SCHEMA as SCHEMA, discovery, verification
 from .inputs import ProbeError
 from .probe import timestamp, create_context
 
 
 POLICY = 'same-asn-after-technical-gates/v2'
-SCHEMA = 'vps-kit.reality-recommendation/v2'
 QUALIFIED_TIERS = ('PREFERRED_SAME_ASN', 'ALTERNATIVE_OTHER_ASN')
 
 

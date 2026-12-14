@@ -52,7 +52,7 @@ def canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
-def json_load(raw):
+def json_load(raw, *, limit=MAX_BYTES):
     def pairs(items):
         result = {}
         for k, v in items:
@@ -80,11 +80,11 @@ def json_load(raw):
             for v in value:
                 strings_and_depth(v, depth + 1)
 
-    require(isinstance(raw, (str, bytes)) and len(raw) <= MAX_BYTES, "JSON_SIZE")
+    require(isinstance(raw, (str, bytes)) and len(raw) <= limit, "JSON_SIZE")
     try:
         if isinstance(raw, bytes):
             raw = raw.decode("utf-8")
-        require(len(raw.encode("utf-8")) <= MAX_BYTES, "JSON_SIZE")
+        require(len(raw.encode("utf-8")) <= limit, "JSON_SIZE")
         parsed = json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid, parse_float=real)
         strings_and_depth(parsed)
         return parsed

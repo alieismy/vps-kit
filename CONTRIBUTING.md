@@ -50,6 +50,15 @@ python -B tests/release_rollback.py --previous-package path/to/vps-kit-0.5.0a2.z
 
 验证月历账期提前时，在同一条命令追加 `--previous-a6-package path/to/vps-kit-0.5.0a6.zip` 和 `--previous-a5-package path/to/vps-kit-0.5.0a5.zip`。它们分别覆盖 a6 的 VMISS Basic/Core，以及原始 a5 本地候选的 Core 首期前和已有一期账本两种起点。旧包由操作者独立提供，脚本逐一核对摘要。临时文件和旧版读取器为实物，时钟、systemd 和面板使用本地替身。此入口与无需旧包的 `tests/run.py` 分别报告结果。
 
+验证 a7 升级时，同一次回归还可追加下列选项。两份原包的版本号相同，按脚本固定的独立摘要区分，不允许重打包替代。
+
+| 追加参数 | 原包及回退预期 |
+|---|---|
+| `--previous-initial-a7-package path/to/d11/vps-kit-0.5.0a7.zip` | D1.1 提交候选支持 `config/v3` 和 `fixed-days/v1`，拒绝新的提前能力和格式历史。符合条件时只退出程序文件 |
+| `--previous-a7-package path/to/vmiss/vps-kit-0.5.0a7.zip` | [VMISS 历史原包](doc/schedule-advance.md)具备 `schedule-advance/v1`。验证同版本拒绝、跨版本升级与兼容回退。回退后恢复 a7 并保持暂停 |
+
+检查输出的 `new_package_sha256` 与待交付 ZIP 一致。用 `previous_releases` 和 `a7_upgrade_rollback` 确认实际提供的原包及各自结果。当前模型生成历史，旧包内的真实读取器独立核对，不执行旧安装脚本。
+
 ## 提交问题或改动
 
 普通问题请给出版本、环境、错误代码、预期行为及最小脱敏复现。安全问题按 [SECURITY.md](SECURITY.md) 处理。

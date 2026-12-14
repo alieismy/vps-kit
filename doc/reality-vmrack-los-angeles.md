@@ -224,7 +224,7 @@ PY
 /root/reality-candidate-runs/本次vmr-recommend编号/reports/recommendation.json
 ```
 
-保存到一个新的本地目录，直接把 JSON 发给我即可。只需要这一份报告；不需要重新发送源码包、SHA256 文件或旧的三份批次报告。不要使用旧 DMIT/VMRack 手册的 ZIP 白名单函数，它不包含此新文件名。
+保存到一个新的本地目录并保留原件。分析只需要本轮推荐报告，不需要重新发送源码包、SHA256 文件或旧的三份批次报告。不要使用旧 DMIT/VMRack 手册的 ZIP 白名单函数，它不包含此新文件名。
 
 附上：
 
@@ -236,7 +236,7 @@ PY
 RECOMMEND_EXIT_CODE：填写实际值
 ```
 
-报告包含输入 VPS IPv4，如需隐藏，只在下载副本里处理对应字段，不修改 VPS 原件，不全局替换候选 IP。不要发送私钥、密码、UUID、数据库、订阅或完整 Xray 配置。
+报告中的 VPS IPv4、位置及查询地址可能多次出现。以上固定包只负责生成原始报告。下载后可在本地 a8 目录运行 `python -B bin/vps-kit reality redact --from-report recommendation.json --output share.json`，原件在其他目录时填写完整路径。按[离线导出说明](cli.md#离线导出分享副本)复核分享副本和运行说明中的候选、时间、网络归属和主机标识。不要发送私钥、密码、UUID、数据库、订阅或完整 Xray 配置。
 
 ## 7. 断线或中断后接续
 

@@ -9,7 +9,7 @@
 
 仓库包含 Python 源码、合成测试、离线打包工具和操作文档。它不安装或升级 3X-UI/Xray，不创建代理节点，也不修改服务商的流量账单；流量重置操作的对象是 **3X-UI 面板计数**。
 
-**版本：源码为 `0.5.0a7` 未发布本地候选；下载版为 `0.5.0a6` Alpha。** 详见[项目状态](#项目状态)。
+**源码为 `0.5.0a8` 未发布本地候选，下载版仍为 `0.5.0a6` Alpha。** 详见[项目状态](#项目状态)。
 
 ## 功能
 
@@ -49,10 +49,12 @@ a6 发布了 a4/a5 的两项修复；a4/a5 保留为未发布本地候选，原�
 
 ## 使用方法
 
-a7 候选支持通过 `traffic advance-plan → prepare → apply` 将月历重置时刻提前到同一本地日期内，保留任务身份、流量计数、配额与历史。`prepare` 暂停调度。`apply` 完成后，先核对新边界，再用 `resume` 恢复 timer。[月历账期提前指南](doc/schedule-advance.md) 包含 VMISS Basic（a6 → a7）和 Core（a5 → a7）的操作步骤。指南中的现场记录截至 2026-11-07，覆盖首次自然重置前的操作者复核。
+通过 `traffic advance-plan → prepare → apply` 可将月历重置时刻提前到同一本地日期内，保留任务身份、流量计数、配额与历史。`prepare` 暂停调度。`apply` 完成后，先核对新边界，再用 `resume` 恢复 timer。[受管升级与月账期提前指南](doc/schedule-advance.md) 包含从 a5/a6/a7 升级到 a8 的步骤，并保留 2026-11-07 VMISS Basic 和 Core 在 a7 上首次自然重置前的操作者复核记录。
 
 | 你的目标 | 使用入口 | 会发生什么 |
 |---|---|---|
+| 使用中文终端菜单 | 在 a8 源码目录运行 `python3 -B bin/vps-kit menu`，已受管的 a8 使用 `/usr/local/bin/vps-kit menu`，见[交互菜单](doc/cli.md#交互菜单) | 对比现用 SNI 和 REALITY 候选、查看流量状态与历史，或明确选择配置与调度操作。打开菜单不联网、不读凭据 |
+| 生成 REALITY 分享副本 | 运行 `python -B bin/vps-kit reality redact --from-report private.json --output share.json`，见[离线导出](doc/cli.md#离线导出分享副本) | 新文件隐藏 VPS IPv4 和定位信息。分享前仍需复核候选域名、地址、ASN 与时间 |
 | 先了解流量工具 | [traffic：离线体验](#traffic离线体验) | 读取仓库合成数据，无网络、无系统修改 |
 | 检查候选 Target/SNI | [REALITY：候选发现与探针](#reality候选发现与探针) | 发起 DNS/TCP/TLS 探测，输出 JSON |
 | 为自己的 VPS 准备流量重置 | [traffic：配置与部署](#traffic配置与部署) | 准备真实配置，逐步核验和安装 |
@@ -72,7 +74,7 @@ python -B bin/vps-kit traffic calendar --config doc/fixtures/3.11.0/config.json
 python -B bin/vps-kit traffic units --config doc/fixtures/3.11.0/config.json
 ```
 
-这些命令不读真实凭据、不发送 HTTP、不修改 timer/service；`units` 只输出 unit 文本。从当前源码运行版本为 `0.5.0a7`，从已发布 a6 包运行仍为 `0.5.0a6`；随后可见帮助、`CONFIG_VALID`、`READ_CONTRACT_PASS`、`STATE_CONTRACT_VALID`、日历预览和 unit 文本。合成发现应标记 `evidence_mode=SYNTHETIC`、`http_calls=0`、`read_calls=5`。样例账本的“已完成”仅是测试数据。
+这些命令不读真实凭据、不发送 HTTP、不修改 timer/service；`units` 只输出 unit 文本。从当前源码运行版本为 `0.5.0a8`，从已发布 a6 包运行仍为 `0.5.0a6`；随后可见帮助、`CONFIG_VALID`、`READ_CONTRACT_PASS`、`STATE_CONTRACT_VALID`、日历预览和 unit 文本。合成发现应标记 `evidence_mode=SYNTHETIC`、`http_calls=0`、`read_calls=5`。样例账本的“已完成”仅是测试数据。
 
 ### traffic：配置与部署
 
@@ -124,7 +126,7 @@ python -B bin/vps-kit reality probe --from-scanner candidates.csv --port 443 > p
 
 后续业务配置修改使用 revision+1 的 `plan → prepare → apply`；程序更新使用整包 `--kind upgrade`，不覆盖现役目录。**工具升级不等于面板升级**：面板版本变化还需配置修订和字段/历史复核，不能只改版本字符串放行。
 
-文件回退保留账本和计数，调度保持暂停。VMISS a5/a6 升级的包校验、计划确认及后续步骤见[月历账期提前指南](doc/schedule-advance.md)。通用整包升级步骤见 [CLI 参考](doc/cli.md#7-已有受管-traffic-的整包升级)。
+文件回退保留账本和计数，调度保持暂停。[受管升级指南](doc/schedule-advance.md) 说明如何核对包身份、确认计划及区分兼容 a7 回退与旧程序无法读取新历史时的文件退出。只升级程序保留现有日程。历史 a6 整包升级步骤见 [CLI 参考](doc/cli.md#7-已有受管-traffic-的整包升级)。
 
 ## 已登记需求
 
@@ -150,7 +152,7 @@ python -B bin/vps-kit traffic anchor --local-time '2026-11-16 10:05:00' --timezo
 
 ## 项目状态
 
-**当前源码：`0.5.0a7` 本地开发候选，未发布；现有下载版本仍为 `0.5.0a6` Alpha。** a7 新增 `traffic preflight → apply → verify` 和固定 N 天账期，复用 P2/P3，三阶段均不清零或自动改额；用法见 [CLI 参考](doc/cli.md#三阶段入口a7-本地候选)。a6 的首次安装与 3.11.0 本机来源 GUID 修复继续保留，仍精确适配 `3.7.0`、`3.10.2`、`3.11.0`；详见 [适配说明](doc/3x-ui-3.11.0-compatibility.md)。本地测试不代表真实面板写入、Linux/systemd 或生产业务验收完成。
+**当前源码为 `0.5.0a8` 本地开发候选，未发布。现有下载版本仍为 `0.5.0a6` Alpha。** [三阶段入口](doc/cli.md#三阶段入口)支持月历和固定 N 天账期。`traffic preflight → apply → verify` 复用既有安装和维护流程，保留计数，额度由操作者调整。a8 菜单分别显示下一授权账期、计时器实际唤醒时间和已有执行记录。仍精确适配 `3.7.0`、`3.10.2`、`3.11.0`，详见[适配说明](doc/3x-ui-3.11.0-compatibility.md)。
 
 当前证据范围：三版本适配有源码核对和合成测试；Linux 权限/flock/fsync、systemd/cgroup、真实 3X-UI POST、数据库升级、自然账期和代理业务仍需目标环境验收。历史测试记录只对当时版本有效；新增 `3.11.0` 的边界见 [适配说明](doc/3x-ui-3.11.0-compatibility.md)。
 
@@ -171,8 +173,8 @@ python -B bin/vps-kit traffic package-verify --help
 如需生成离线包，在仓库根目录执行下列命令，输出文件必须尚不存在；将构建输出的 `sha256` 值代入校验命令。包内同时包含三版本合成示例，不能直接当作生产配置：
 
 ```powershell
-python -B bin/vps-kit traffic package-build --source . --output vps-kit-0.5.0a7.zip
-python -B bin/vps-kit traffic package-verify --package vps-kit-0.5.0a7.zip --expect-sha256 '<构建输出的sha256>'
+python -B bin/vps-kit traffic package-build --source . --output vps-kit-0.5.0a8.zip
+python -B bin/vps-kit traffic package-verify --package vps-kit-0.5.0a8.zip --expect-sha256 '<构建输出的sha256>'
 ```
 
 | 目录 | 内容 |
@@ -192,7 +194,7 @@ python -B bin/vps-kit traffic package-verify --package vps-kit-0.5.0a7.zip --exp
 | [文档索引](doc/README.md) | 使用文档、实现契约与历史记录 |
 | [CLI 参考](doc/cli.md) | 完整命令、参数、副作用与结果边界 |
 | [3X-UI 兼容性说明](doc/3x-ui-3.11.0-compatibility.md) | 精确版本适配与验证边界 |
-| [月历账期提前指南](doc/schedule-advance.md) | 核验候选包、从 a5/a6 升级、提前月历重置时刻并核对下一授权边界 |
+| [月历账期提前指南](doc/schedule-advance.md) | 核验候选包、从 a5/a6/a7 升级、核对下一授权边界，另行评估月历调整 |
 | [REALITY 选择策略](doc/reality-target-strategy.md) | 候选推荐策略与跨 VPS 命令 |
 | [开发与贡献](CONTRIBUTING.md) | 开发环境、验证入口与 CI 边界 |
 | [变更记录](CHANGELOG.md) | 版本变化 |

@@ -8,7 +8,7 @@ import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
 
-from .inputs import ProbeError, dns_name
+from .inputs import ProbeError, dns_name, public_ipv4
 
 
 MAX_RESPONSE = 2 * 1024 * 1024
@@ -16,16 +16,6 @@ MAX_REQUESTS = 256
 MIRRORS = 'https://www.debian.org/mirror/list'
 MIRROR_MASTER = 'https://mirror-master.debian.org/status/Mirrors.masterlist'
 INSTITUTION_TYPES = ('education', 'facility', 'company', 'nonprofit', 'government', 'healthcare')
-
-
-def public_ipv4(value):
-    try:
-        ip = ipaddress.ip_address(value)
-        if ip.version == 4 and ip.is_global and not ip.is_multicast:
-            return str(ip)
-    except (ValueError, TypeError):
-        pass
-    raise ProbeError('PUBLIC_IPV4_REQUIRED')
 
 
 def coordinates(lat, lon):

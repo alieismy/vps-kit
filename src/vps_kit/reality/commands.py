@@ -5,7 +5,7 @@ from .inputs import MAX_ROWS, ProbeError, RejectedRow, port_number, read_scanner
 
 
 def add_arguments(tools):
-    parser = tools.add_parser('reality', help='REALITY 候选的 TLS 基线探测')
+    parser = tools.add_parser('reality', help='REALITY 候选发现、验证、推荐和本地报告脱敏')
     actions = parser.add_subparsers(dest='action')
     probe = actions.add_parser('probe', help='单目标或 RealiTLScanner v0.2.3 CSV 配对复验；将发送 TCP/TLS')
     source = probe.add_mutually_exclusive_group(required=True)
@@ -43,6 +43,9 @@ def add_arguments(tools):
     recommend.add_argument('--top', default='10', help='推荐不同域名数量，1–30')
     recommend.add_argument('--max-connect-ms', default='150', help='候选最大 TCP+TLS 耗时预算，1–30000 ms；非官方阈值')
     recommend.add_argument('--timeout', default='5', help='单阶段超时，0.1–30 秒；不含 OS DNS 等待')
+    redact = actions.add_parser('redact', help='离线导出脱敏分享副本，保留原始报告')
+    redact.add_argument('--from-report', required=True, metavar='FILE', help='发现、验证或推荐报告 JSON')
+    redact.add_argument('--output', required=True, metavar='FILE', help='新的本地 JSON 文件，不覆盖已有文件')
 
 
 def numeric(value, low, high, integer=False):
@@ -55,7 +58,7 @@ def numeric(value, low, high, integer=False):
     raise ProbeError('DISCOVERY_OR_VERIFY_ARGUMENTS')
 
 
-def run_workflow(args):
+def run_workflow(args, *, select_location=None):
     try:
         from .sources import PublicSources, coordinates, public_ipv4
         from .discovery import discover
@@ -87,9 +90,18 @@ def run_workflow(args):
             domains = list(dict.fromkeys(dns_name(d) for d in args.domain))
             if len(domains) > limit:
                 raise ProbeError('EXPLICIT_DOMAINS_EXCEED_LIMIT')
-            report = recommend(PublicSources(timeout), ip, center=center, location=args.location, country=country,
-                               radius=radius, pages=pages, limit=limit, extra_domains=domains,
-                               samples=samples, candidate_limit=candidate_limit, top=top, max_connect_ms=latency)
+            sources = PublicSources(timeout)
+            options = dict(radius=radius, pages=pages, limit=limit, extra_domains=domains,
+                           samples=samples, candidate_limit=candidate_limit, top=top, max_connect_ms=latency)
+            report = recommend(sources, ip, center=center, location=args.location, country=country, **options)
+            if report['result'] == 'LOCATION_SELECTION_REQUIRED' and select_location is not None:
+                city = select_location(report['location_choices'])
+                if city is not None:
+                    # 同一次公开查询预算，保留地理编码的来源和城市中心精度。
+                    report = recommend(sources, ip, center=(city['latitude'], city['longitude']),
+                                       location=None, country=city['country'], **options)
+                    if 'location' in report.get('discovery', {}):
+                        report['discovery']['location'] = city
             if report['result'] == 'LOCATION_SELECTION_REQUIRED':
                 code = 2
             elif report['result'] == 'CANCELLED':
@@ -132,6 +144,9 @@ def run_workflow(args):
 
 
 def run(args):
+    if getattr(args, 'action', None) == 'redact':
+        from .redaction import export
+        return export(args.from_report, args.output)
     if getattr(args, 'action', 'probe') in ('discover', 'verify', 'recommend'):
         return run_workflow(args)
     report = {'result': 'FAIL', 'schema': 'vps-kit.reality-probe/v1', 'results': [],

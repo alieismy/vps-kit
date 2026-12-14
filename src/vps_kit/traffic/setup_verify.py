@@ -21,6 +21,9 @@ def verify_setup(deployment, manager, *, task_id=None, display_timezone='UTC'):
         raise ContractError('TIMEZONE_DATA_OR_NAME') from None
     report = {'schema': SCHEMA, 'result': 'VERIFY_INCOMPLETE',
               'checks': {k: {'status': 'NOT_ASSESSED', 'code': None} for k in _CHECKS},
+              'active_release_version': None, 'panel_version': None, 'maintenance_stage': None,
+              'schedule': None, 'next_period_id': None, 'last_completed_period': None,
+              'unresolved_periods': None,
               'timer_state': 'unknown', 'authorization_state': 'BLOCKED',
               'next_wakeup_utc': None, 'next_business_boundary_utc': None,
               'next_authorized_boundary_utc': None, 'last_completed_boundary_utc': None,
@@ -44,6 +47,8 @@ def verify_setup(deployment, manager, *, task_id=None, display_timezone='UTC'):
     deployed = check('deployment', deployment.log.read)
     if deployed is not None:
         report['deployment_stage'] = deployed[2]['stage'] if deployed[2] else 'ABSENT'
+        if report['deployment_stage'] == 'complete' and deployed[2]['active_release']:
+            report['active_release_version'] = deployed[2]['active_release']['version']
         report['checks']['deployment'] = ({'status': 'FAIL', 'code': 'DEPLOY_INCOMPLETE'}
                                            if not deployed[2] or deployed[2]['stage'] != 'complete' else
                                            {'status': 'NOT_ASSESSED', 'code': 'DEPLOY_GUARD_REQUIRES_CONFIGURATION'})
@@ -58,7 +63,12 @@ def verify_setup(deployment, manager, *, task_id=None, display_timezone='UTC'):
     cfg = check('configuration', lambda: _configuration(control, task_id))
     if cfg is None:
         return _finish(report)
-    report['task_id'], report['revision'] = cfg.data['task_id'], cfg.data['revision']
+    # 摘要与各项检查共用同一次读取，避免再次查询拼出不同修订的状态。
+    data = cfg.data
+    report.update(task_id=data['task_id'], revision=data['revision'], panel_version=data['panel']['version'],
+                  schedule={'kind': 'monthly-calendar', **data['schedule']},
+                  maintenance_stage=control.maintenance['stage'] if control.maintenance else 'ABSENT',
+                  unresolved_periods=control.unresolved())
     report['recovery_policy_notice'] = {'disabled_cause': 'NOT_PROVEN', 'manual_disable': 'USE_HOLD_OR_PAUSE'}
     if deployed is not None and deployed[2] and deployed[2]['stage'] == 'complete':
         check('deployment', lambda: deployment.guard(cfg))
@@ -69,9 +79,10 @@ def verify_setup(deployment, manager, *, task_id=None, display_timezone='UTC'):
         check('timer', lambda: _timer(manager, cfg, control, info))
     sample = check('authorization', manager.clock.sample)
     now, mono, synced = sample if sample is not None else (None, None, None)
-    completed = [s for s in control.ledgers.values() if s['completed_at'] is not None]
-    if completed:
-        report['last_completed_boundary_utc'] = max(completed, key=lambda s: s['period_id'])['boundary_utc']
+    completed = max((p for p, s in control.ledgers.items() if s['completed_at'] is not None), default=None)
+    if completed is not None:
+        report['last_completed_period'] = completed
+        report['last_completed_boundary_utc'] = control.ledgers[completed]['boundary_utc']
         report['execution_evidence'] = 'RECORDED_COMPLETE'
     if control.unresolved():
         report['execution_evidence'] = 'UNRESOLVED'
@@ -80,7 +91,7 @@ def verify_setup(deployment, manager, *, task_id=None, display_timezone='UTC'):
         due = None
     elif busy and not control.unresolved() and (control.maintenance is None or control.maintenance['stage'] in FINISHED):
         report['checks']['authorization'] = {'status': 'NOT_ASSESSED', 'code': 'EXECUTION_IN_PROGRESS'}
-        due = control.next_authorization()[1]
+        report['next_period_id'], due = control.next_authorization()
         report['next_authorized_boundary_utc'] = stamp(due)
     else:
         due = check('authorization', lambda: _authorization(control, info, now, synced, report))
@@ -142,7 +153,7 @@ def _timer(manager, cfg, control, info):
 
 
 def _authorization(control, info, now, synced, report):
-    _, due = control.next_authorization()
+    report['next_period_id'], due = control.next_authorization()
     report['next_authorized_boundary_utc'] = stamp(due)
     if control.unresolved():
         report['authorization_state'], report['recovery_action'] = 'UNRESOLVED', 'RESOLVE_UNCERTAIN'

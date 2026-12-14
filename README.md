@@ -11,7 +11,7 @@ The repository includes Python source, synthetic tests, offline packaging tools,
 
 > The Chinese original is `README.zh-CN.md` in the source tree. The documentation under `doc/` is in Chinese.
 
-**Version: source `0.5.0a7` is an unpublished local candidate; the download is `0.5.0a6` Alpha.** See [Project status](#project-status).
+**The current source is `0.5.0a8`, an unpublished local candidate. The download remains `0.5.0a6` Alpha.** See [Project status](#project-status).
 
 ## Features
 
@@ -51,10 +51,12 @@ When using the companion assets for the VMISS/VMRack first-installation manuals,
 
 ## Usage
 
-The a7 candidate can move a monthly reset to an earlier time on the same local date with `traffic advance-plan → prepare → apply`. The task keeps its identity, counters, quotas, and history. `prepare` pauses scheduling. After `apply`, check the new boundary and use `resume` to enable the timer. The [monthly schedule guide](doc/schedule-advance.md) covers VMISS Basic (a6 → a7) and Core (a5 → a7). It records the operators’ checks through November 7, 2026, before the first scheduled reset.
+Use `traffic advance-plan → prepare → apply` to move a monthly reset to an earlier time on the same local date while preserving task identity, counters, quotas, and history. `prepare` pauses scheduling. Check the new boundary after `apply` before using `resume`. The [upgrade and monthly schedule guide](doc/schedule-advance.md) covers a5/a6/a7 upgrades to a8. It also preserves the November 7, 2026 operator reports for VMISS Basic and Core on a7, recorded before their first scheduled resets.
 
 | Goal | Entry point | What happens |
 |---|---|---|
+| Use the Chinese terminal menu | `python3 -B bin/vps-kit menu` from a8 or `/usr/local/bin/vps-kit menu` on a managed a8 installation ([menu guide](doc/cli.md#交互菜单)) | Compare the current SNI with REALITY candidates, inspect traffic status and history, or choose an explicit setup or timer operation. Opening the menu does not access the network or read credentials |
+| Prepare a REALITY report for sharing | [Offline export](doc/cli.md#离线导出分享副本) with `python -B bin/vps-kit reality redact --from-report private.json --output share.json` | Creates a new copy without the VPS IPv4 and location fields. Review the remaining candidate names, addresses, ASNs, and times before sharing |
 | Try the traffic tool | [traffic: offline walkthrough](#traffic-offline-walkthrough) | Reads synthetic repository data, with no network access or system changes |
 | Check a candidate Target/SNI pair | [REALITY: candidate discovery and probing](#reality-candidate-discovery-and-probing) | Performs DNS/TCP/TLS probes and outputs JSON |
 | Prepare traffic resets for your VPS | [traffic: configuration and deployment](#traffic-configuration-and-deployment) | Prepares a real configuration for staged verification and installation |
@@ -74,7 +76,7 @@ python -B bin/vps-kit traffic calendar --config doc/fixtures/3.11.0/config.json
 python -B bin/vps-kit traffic units --config doc/fixtures/3.11.0/config.json
 ```
 
-These commands do not read real credentials, send HTTP requests, or modify timers/services; `units` only prints unit text. The current source reports `0.5.0a7`, while the published a6 package still reports `0.5.0a6`. Subsequent output includes help, `CONFIG_VALID`, `READ_CONTRACT_PASS`, `STATE_CONTRACT_VALID`, a calendar preview, and unit text. Synthetic discovery should report `evidence_mode=SYNTHETIC`, `http_calls=0`, and `read_calls=5`. Completed periods in the sample ledger are test data only.
+These commands do not read real credentials, send HTTP requests, or modify timers/services; `units` only prints unit text. The current source reports `0.5.0a8`, while the published a6 package still reports `0.5.0a6`. Subsequent output includes help, `CONFIG_VALID`, `READ_CONTRACT_PASS`, `STATE_CONTRACT_VALID`, a calendar preview, and unit text. Synthetic discovery should report `evidence_mode=SYNTHETIC`, `http_calls=0`, and `read_calls=5`. Completed periods in the sample ledger are test data only.
 
 ### traffic: configuration and deployment
 
@@ -126,7 +128,7 @@ The `probe` command does not send HTTP requests, modify the panel or Xray, or ru
 
 For configuration changes, use revision+1 with `plan → prepare → apply`. For program updates, use a whole-package `--kind upgrade` transaction instead of overwriting the active directory. **A tool upgrade is not a panel upgrade**: a panel version change also requires a configuration revision and a review of fields/history; changing only the version string is insufficient.
 
-File rollback preserves the ledger and counters and leaves scheduling paused. Follow the [monthly schedule guide](doc/schedule-advance.md) for the VMISS a5/a6 upgrade, package checks, and plan confirmation. The [CLI reference](doc/cli.md#7-已有受管-traffic-的整包升级) covers the general whole-package upgrade procedure.
+File rollback preserves the ledger and counters and leaves scheduling paused. The [upgrade guide](doc/schedule-advance.md) covers package identity, plan confirmation, and the difference between restoring a compatible a7 release and restoring files when the previous program cannot read the history. An upgrade alone leaves the existing schedule in place. The [CLI reference](doc/cli.md#7-已有受管-traffic-的整包升级) covers the historical a6 procedure.
 
 ## Recorded requirements
 
@@ -152,7 +154,7 @@ The output should include `anchor_utc=2026-11-16T02:05:00Z` and `authorization=N
 
 ## Project status
 
-**Current source: `0.5.0a7`, an unpublished local development candidate. The existing download remains `0.5.0a6` Alpha.** a7 adds `traffic preflight → apply → verify` and fixed N-day billing periods, reusing P2/P3; none of the three stages resets counters or automatically changes quotas. See the [CLI reference](doc/cli.md#三阶段入口a7-本地候选). The a6 fixes for initial installation and the local-source GUID check in 3.11.0 are retained. Exact supported panel versions remain `3.7.0`, `3.10.2`, and `3.11.0`; see the [compatibility notes](doc/3x-ui-3.11.0-compatibility.md). Local tests do not establish acceptance of real panel writes, Linux/systemd integration, or production workloads.
+**The current source is `0.5.0a8`, an unpublished local candidate. The existing download remains `0.5.0a6` Alpha.** The [three-stage workflow](doc/cli.md#三阶段入口) supports monthly and fixed N-day billing periods. `traffic preflight → apply → verify` reuses the existing installation and maintenance operations. These stages preserve counters and leave quota changes to the operator. The a8 menu shows the next authorized period, the actual timer wakeup and recorded history separately. Exact supported panel versions remain `3.7.0`, `3.10.2`, and `3.11.0`. See the [compatibility notes](doc/3x-ui-3.11.0-compatibility.md).
 
 Current evidence covers source checks and synthetic tests for all three panel adapters. Linux permissions/flock/fsync, systemd/cgroup, real 3X-UI POST requests, database upgrades, natural billing boundaries, and proxy workloads still require acceptance in the target environment. Historical test records apply only to the version tested at the time; see the [compatibility notes](doc/3x-ui-3.11.0-compatibility.md) for the scope of the added 3.11.0 support.
 
@@ -173,8 +175,8 @@ The Chinese README is provided in the source repository; the current fixed packa
 To build an offline package, run the following from the repository root. The output file must not already exist. Replace the placeholder in the verification command with the `sha256` value from the build output. The package includes synthetic examples for all three panel versions; they are not production configurations:
 
 ```powershell
-python -B bin/vps-kit traffic package-build --source . --output vps-kit-0.5.0a7.zip
-python -B bin/vps-kit traffic package-verify --package vps-kit-0.5.0a7.zip --expect-sha256 '<sha256 from build output>'
+python -B bin/vps-kit traffic package-build --source . --output vps-kit-0.5.0a8.zip
+python -B bin/vps-kit traffic package-verify --package vps-kit-0.5.0a8.zip --expect-sha256 '<sha256 from build output>'
 ```
 
 | Path | Contents |
@@ -194,7 +196,7 @@ The following documents are in Chinese.
 | [Documentation index](doc/README.md) | User documentation, implementation contracts, and historical records |
 | [CLI reference](doc/cli.md) | All commands, options, side effects, and result boundaries |
 | [3X-UI compatibility notes](doc/3x-ui-3.11.0-compatibility.md) | Exact version adaptation and verification boundaries |
-| [Monthly schedule guide](doc/schedule-advance.md) | Verify the candidate package, upgrade from a5/a6, advance a monthly reset, and check the next authorized boundary |
+| [Monthly schedule guide](doc/schedule-advance.md) | Verify the candidate package, upgrade from a5/a6/a7, and check the next authorized boundary before any separate schedule change |
 | [REALITY selection policy](doc/reality-target-strategy.md) | Candidate recommendation policy and commands across VPS hosts |
 | [Development and contributing](CONTRIBUTING.md) | Development environment, validation entry points, and CI boundaries |
 | [Changelog](CHANGELOG.md) | Version changes |
