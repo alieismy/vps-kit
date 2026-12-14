@@ -1,6 +1,6 @@
 # vps-kit
 
-English | [简体中文（GitHub 固定快照）](https://github.com/alieismy/vps-kit/blob/2bf16de1eb2b39dffc5679ce9d8ea1e906c5255a/README.zh-CN.md)
+English | [简体中文](https://github.com/alieismy/vps-kit/blob/main/README.zh-CN.md)
 
 [![CI](https://github.com/alieismy/vps-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/alieismy/vps-kit/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -11,7 +11,7 @@ The repository includes Python source, synthetic tests, offline packaging tools,
 
 > The Chinese original is `README.zh-CN.md` in the source tree. The documentation under `doc/` is in Chinese.
 
-**The current source is `0.5.0a8`, an unpublished local candidate. The download remains `0.5.0a6` Alpha.** See [Project status](#project-status).
+**[Download v0.5.0a8 Alpha](https://github.com/alieismy/vps-kit/releases/tag/v0.5.0a8)** · [Installation](#installation) · [Project status](#project-status)
 
 ## Features
 
@@ -41,9 +41,9 @@ On Linux, system `tzdata` normally provides timezone data. Prepare suitable data
 
 ## Installation
 
-The a6 release includes the two fixes developed in a4/a5. a4/a5 remain unpublished local candidates, and their original packages are not overwritten. The historical `0.5.0a3` package has a known defect that rejects a non-empty local `originNodeGuid`; do not use it to continue that failed scenario.
+Download the [program ZIP](https://github.com/alieismy/vps-kit/releases/download/v0.5.0a8/vps-kit-0.5.0a8.zip) and [SHA256 file](https://github.com/alieismy/vps-kit/releases/download/v0.5.0a8/vps-kit-0.5.0a8.zip.sha256) from the [v0.5.0a8 prerelease](https://github.com/alieismy/vps-kit/releases/tag/v0.5.0a8). Check the digest against the release notes before extracting to a new directory. GitHub’s automatic `Source code` archives lack the manifest required for managed installation or upgrade.
 
-Download the manifest-bearing [ZIP](https://github.com/alieismy/vps-kit/releases/download/v0.5.0a6/vps-kit-0.5.0a6.zip) and [SHA256 file](https://github.com/alieismy/vps-kit/releases/download/v0.5.0a6/vps-kit-0.5.0a6.zip.sha256) from the [v0.5.0a6 release](https://github.com/alieismy/vps-kit/releases/tag/v0.5.0a6), verify the digest, then extract and run. Historical `v0.5.0a2` assets are unchanged and do not include the 3.11.0 adaptation. GitHub's `Source code` archives differ from the development package containing a manifest.
+The published ZIP preserves the tested build byte for byte. Its bundled documentation still describes the release candidate and links to the [previous a6 release](https://github.com/alieismy/vps-kit/releases/tag/v0.5.0a6). Use the release page above for a8. Historical a2 lacks 3.11.0 support. The a3 local `originNodeGuid` defect and the empty task inventory issue were fixed by a6, which incorporated the unpublished a4 and a5 fixes.
 
 The Python runtime code uses only the standard library; no `pip install` is needed, and no pip console script is registered. Run the following commands from the source root. On Linux, replace `python` with `python3`.
 
@@ -76,7 +76,7 @@ python -B bin/vps-kit traffic calendar --config doc/fixtures/3.11.0/config.json
 python -B bin/vps-kit traffic units --config doc/fixtures/3.11.0/config.json
 ```
 
-These commands do not read real credentials, send HTTP requests, or modify timers/services; `units` only prints unit text. The current source reports `0.5.0a8`, while the published a6 package still reports `0.5.0a6`. Subsequent output includes help, `CONFIG_VALID`, `READ_CONTRACT_PASS`, `STATE_CONTRACT_VALID`, a calendar preview, and unit text. Synthetic discovery should report `evidence_mode=SYNTHETIC`, `http_calls=0`, and `read_calls=5`. Completed periods in the sample ledger are test data only.
+These commands do not read real credentials, send HTTP requests, or modify timers/services; `units` only prints unit text. The a8 download and source both report `0.5.0a8`. Subsequent output includes help, `CONFIG_VALID`, `READ_CONTRACT_PASS`, `STATE_CONTRACT_VALID`, a calendar preview, and unit text. Synthetic discovery should report `evidence_mode=SYNTHETIC`, `http_calls=0`, and `read_calls=5`. Completed periods in the sample ledger are test data only.
 
 ### traffic: configuration and deployment
 
@@ -102,7 +102,7 @@ Use the following sequence. Perform writes on the target host only after isolate
 
 ### REALITY: candidate discovery and probing
 
-The local source also provides `reality discover` and `reality verify`: given a VPS IPv4 address, use free public data to find candidates in the same ASN or at nearby universities/research facilities, then verify them on the VPS. The original `probe` behavior is retained, and proxy configuration is not changed automatically. The new commands have not been published in the a6 assets. See [candidate discovery and verification](doc/cli.md#reality-候选发现与验证基础版) for the full workflow, scope budgets, and exit codes.
+In a8, `reality discover` uses a VPS IPv4 address and public data to find candidates in the same ASN or at nearby universities and research facilities. Run `reality verify` on the VPS to check them. The original `probe` behavior is retained, and proxy configuration is not changed automatically. The older a6 package includes only `probe` for REALITY. See [candidate discovery and verification](doc/cli.md#reality-候选发现与验证基础版) for the full workflow, scope budgets, and exit codes.
 
 Target is the actual `domain:port` or `IP:port` endpoint to connect to; SNI is the server name sent in the TLS handshake. Test them as a pair. A successful result for one domain cannot be applied to another IP address.
 
@@ -154,7 +154,7 @@ The output should include `anchor_utc=2026-11-16T02:05:00Z` and `authorization=N
 
 ## Project status
 
-**The current source is `0.5.0a8`, an unpublished local candidate. The existing download remains `0.5.0a6` Alpha.** The [three-stage workflow](doc/cli.md#三阶段入口) supports monthly and fixed N-day billing periods. `traffic preflight → apply → verify` reuses the existing installation and maintenance operations. These stages preserve counters and leave quota changes to the operator. The a8 menu shows the next authorized period, the actual timer wakeup and recorded history separately. Exact supported panel versions remain `3.7.0`, `3.10.2`, and `3.11.0`. See the [compatibility notes](doc/3x-ui-3.11.0-compatibility.md).
+**`0.5.0a8` is an Alpha prerelease.** The [three-stage workflow](doc/cli.md#三阶段入口) supports monthly and fixed N-day billing periods. `traffic preflight → apply → verify` reuses the existing installation and maintenance operations. These stages preserve counters and leave quota changes to the operator. The a8 menu shows the next authorized period, the actual timer wakeup and recorded history separately. Exact supported panel versions remain `3.7.0`, `3.10.2`, and `3.11.0`. See the [compatibility notes](doc/3x-ui-3.11.0-compatibility.md).
 
 Current evidence covers source checks and synthetic tests for all three panel adapters. Linux permissions/flock/fsync, systemd/cgroup, real 3X-UI POST requests, database upgrades, natural billing boundaries, and proxy workloads still require acceptance in the target environment. Historical test records apply only to the version tested at the time; see the [compatibility notes](doc/3x-ui-3.11.0-compatibility.md) for the scope of the added 3.11.0 support.
 
@@ -170,7 +170,7 @@ python -B bin/vps-kit traffic package-verify --help
 
 The full offline regression suite blocks external network access and uses test doubles for panel writes and system management. The two loopback tests listen temporarily on the local host only. See [CONTRIBUTING](CONTRIBUTING.md) for test methods and CI boundaries. The packaging tool creates a manifest-bearing ZIP from a fixed file list; it does not download dependencies, publish, or deploy. Updates on managed hosts must use a whole-package transaction instead of overwriting the active directory.
 
-The Chinese README is provided in the source repository; the current fixed package list does not include `README.zh-CN.md`.
+To reproduce the public ZIP, build from a clean checkout of [`v0.5.0a8`](https://github.com/alieismy/vps-kit/tree/v0.5.0a8). Later documentation changes affect the ZIP digest even when the program version is unchanged. The Chinese README is available in the source repository only.
 
 To build an offline package, run the following from the repository root. The output file must not already exist. Replace the placeholder in the verification command with the `sha256` value from the build output. The package includes synthetic examples for all three panel versions; they are not production configurations:
 

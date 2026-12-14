@@ -64,7 +64,7 @@ Cloudflare AS13335、Cloudflare 响应头和已有代理头线索不因同 ASN �
 
 ### 配对、域名与必要待验项分别表达
 
-推荐报告升级为 `vps-kit.reality-recommendation/v2`，策略版本为 `same-asn-after-technical-gates/v2`。这是尚未发布的新入口的报告契约修订；旧 probe/discover/verify 契约不变。不要继续把此前推荐报告 v1 中的 `ipv4_domain_coverage=PASS` 当作完整域名合格证明。
+推荐报告升级为 `vps-kit.reality-recommendation/v2`，策略版本为 `same-asn-after-technical-gates/v2`。a8 预发布包采用这一版推荐报告，旧 probe/discover/verify 契约不变。不要继续把此前推荐报告 v1 中的 `ipv4_domain_coverage=PASS` 当作完整域名合格证明。
 
 先对每个 IP 配对完成包括耗时、Cloudflare ASN、多起源 ASN 等在内的完整技术策略判定，再聚合至 `ranking.domain_assessments[域名]`。短名单及每个已执行配对也携带相同的 `domain_ipv4` 摘要。
 
